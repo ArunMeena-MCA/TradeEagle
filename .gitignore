@@ -1,0 +1,95 @@
+# TradeEagle - one ignore file for the whole monorepo.
+# Rule of thumb: commit source, config templates, lock files, migrations, prompts, sample documents and generated
+# docs/schemas (they are reviewed). Never commit secrets, local data, dependencies, caches or build output.
+
+# ---------------------------------------------------------------- secrets & local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+credentials*.json
+service-account*.json
+*-sa-key.json
+kubeconfig*
+
+# ---------------------------------------------------------------- local data (contains uploaded documents / PII)
+.data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# downloaded sanctions lists etc. (SANCTIONS_LIST_PATH=./data/...); licensed third-party data, fetch per machine
+/data/
+eval/results/
+
+# ---------------------------------------------------------------- Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# ---------------------------------------------------------------- Node / Next.js
+node_modules/
+# Next build folders: .next plus per-instance dirs (NEXT_DIST_DIR=.next-preview, .next-test, ...)
+.next/
+.next-*/
+out/
+*.tsbuildinfo
+# rewritten by `next dev` / `next build` / `next typegen` with the local build folder; CI regenerates it
+next-env.d.ts
+# copied from pdfjs-dist on predev / prebuild (packages/ts-ui/scripts/copy-pdf-worker.mjs)
+**/public/pdf.worker.min.mjs
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---------------------------------------------------------------- logs & temp
+*.log
+logs/
+*.tmp
+*.bak
+*.swp
+*~
+
+# ---------------------------------------------------------------- OS & editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# ---------------------------------------------------------------- Claude Code: keep shared launch.json, not personal state
+.claude/settings.local.json
+.claude/worktrees/
+.claude/*.local.*
+
+# ---------------------------------------------------------------- loose working files at the repo root
+# Reference spreadsheets / archives dropped here (rule workbooks, specimen zips, other projects' mappings).
+# Put a file under docs/ or samples/ if it really belongs in the repository.
+/*.xlsx
+/*.xls
+/*.csv
+/*.zip
+/*.docx
+/*.pdf

@@ -1,0 +1,15 @@
+{
+  "name": "tradeeagle",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web-bank",
+    "packages/ts-*"
+  ],
+  "scripts": {
+    "dev:bank": "npm run dev -w apps/web-bank",
+    "build": "npm run build -w apps/web-bank",
+    "lint": "npm run lint -w apps/web-bank",
+    "typecheck": "npx next typegen apps/web-bank && npx tsc --noEmit -p apps/web-bank"
+  }
+}

@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * TradeEagle spatial theme: layered glass over a slow ambient field, in dark (default) and light.
+ * Colours are space-separated RGB so Tailwind opacity modifiers work (see tailwind.config.ts).
+ * The theme is chosen by <html data-theme="dark|light">, set before first paint (see lib/theme.tsx).
+ */
+:root {
+  color-scheme: dark;
+  --font-sans: "Inter Variable", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --void: 5 8 18; /* page */
+  --panel: 14 20 38; /* glass base */
+  --raised: 24 32 56; /* inputs, hovered rows */
+  --ink: 233 238 250; /* primary text */
+  --muted: 157 168 194; /* secondary text */
+  --faint: 98 111 140; /* tertiary text, placeholders */
+  --line: 148 163 199; /* borders, used at low alpha */
+  --accent: 56 214 255; /* cyan */
+  --accent-2: 139 108 255; /* violet */
+  --ok: 52 211 153;
+  --bad: 251 113 133;
+  --warn: 251 191 36;
+  --manual: 167 139 250;
+  --haze: 255 255 255; /* subtle fills and hovers: white veil on dark, ink veil on light */
+  /* two-series chart palette, validated (dataviz validate_palette) against each theme's panel surface */
+  --chart-1: 33 168 214;
+  --chart-2: 139 108 255;
+
+  --shadow-glass: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 24px 48px -24px rgb(0 0 0 / 0.6);
+  --shadow-lift: 0 1px 0 0 rgb(255 255 255 / 0.08) inset, 0 32px 64px -28px rgb(0 0 0 / 0.75);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --void: 238 242 249;
+  --panel: 255 255 255;
+  --raised: 230 236 245;
+  --ink: 15 23 42;
+  --muted: 71 85 105;
+  --faint: 118 131 155;
+  --line: 71 85 120;
+  --accent: 2 132 199;
+  --accent-2: 109 76 230;
+  --ok: 4 140 98;
+  --bad: 220 38 78;
+  --warn: 180 110 0;
+  --manual: 124 58 237;
+  --haze: 15 23 42;
+  --chart-1: 2 132 199;
+  --chart-2: 109 76 230;
+
+  --shadow-glass: 0 1px 0 0 rgb(255 255 255 / 0.9) inset, 0 18px 40px -24px rgb(30 41 80 / 0.28);
+  --shadow-lift: 0 1px 0 0 rgb(255 255 255 / 0.9) inset, 0 28px 56px -28px rgb(30 41 80 / 0.38);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-void font-sans text-ink antialiased;
+  font-feature-settings: "cv11", "ss01", "tnum" 1;
+}
+
+::selection {
+  background: rgb(var(--accent) / 0.3);
+}
+
+@layer components {
+  /* Frosted glass panel: the basic spatial surface. */
+  .glass {
+    @apply rounded-2xl border border-line/10 bg-panel/60 bg-panel-sheen shadow-glass backdrop-blur-xl;
+  }
+  .glass-strong {
+    @apply rounded-2xl border border-line/15 bg-panel/80 bg-panel-sheen shadow-lift backdrop-blur-2xl;
+  }
+  /* Thin luminous top edge for hero panels */
+  .edge-glow {
+    position: relative;
+  }
+  .edge-glow::before {
+    content: "";
+    position: absolute;
+    inset: 0 12% auto 12%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgb(var(--accent) / 0.7), transparent);
+    pointer-events: none;
+  }
+  .text-gradient {
+    @apply bg-accent-gradient bg-clip-text text-transparent;
+  }
+  .eyebrow {
+    @apply font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-faint;
+  }
+  .shimmer-bar {
+    background: linear-gradient(90deg, rgb(var(--accent) / 0) 0%, rgb(var(--accent) / 0.55) 50%, rgb(var(--accent) / 0) 100%);
+    background-size: 200% 100%;
+    @apply animate-shimmer;
+  }
+}
+
+/* Thin, dim scrollbars for panes */
+.pane-scroll,
+main {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line) / 0.25) transparent;
+}
+
+/* Native form controls follow the theme */
+input[type="checkbox"] {
+  accent-color: rgb(var(--accent));
+}
+select option {
+  background: rgb(var(--panel));
+  color: rgb(var(--ink));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

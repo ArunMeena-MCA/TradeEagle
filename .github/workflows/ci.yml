@@ -1,0 +1,55 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --all-packages
+      - run: uv run ruff check packages apps/api apps/worker
+      - run: uv run pytest
+
+  postgres-rls:
+    # API suite on real Postgres through a NON-superuser role, so Row-Level Security is actually enforced
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tradeeagle, POSTGRES_PASSWORD: tradeeagle, POSTGRES_DB: tradeeagle}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      TEST_ADMIN_DATABASE_URL: postgresql+asyncpg://tradeeagle:tradeeagle@localhost:5432/tradeeagle
+      TEST_DATABASE_URL: postgresql+asyncpg://te_rw:te_rw@localhost:5432/tradeeagle
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --all-packages
+      - run: cd apps/api && DATABASE_URL=$TEST_ADMIN_DATABASE_URL uv run alembic upgrade head
+      - run: PGPASSWORD=tradeeagle psql -h localhost -U tradeeagle -c "CREATE ROLE te_rw LOGIN PASSWORD 'te_rw' IN ROLE tradeeagle_app"
+      - run: uv run pytest apps/api/tests
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: gitleaks/gitleaks-action@v2
+      - uses: aquasecurity/trivy-action@0.28.0
+        with: {scan-type: fs, severity: "CRITICAL,HIGH", exit-code: "1", ignore-unfixed: true}

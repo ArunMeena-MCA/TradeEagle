@@ -1,0 +1,16 @@
+[project]
+name = "te-screening"
+version = "0.1.0"
+description = "Sanctions, vessel and TBML screening"
+requires-python = ">=3.12"
+dependencies = [
+  "te-domain",
+  "rapidfuzz>=3.10",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/te_screening"]

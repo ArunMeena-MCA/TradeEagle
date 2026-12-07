@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {"name": "api", "runtimeExecutable": "uv", "runtimeArgs": ["run", "uvicorn", "te_api.main:app", "--port", "8000"], "port": 8000, "env": {"LLM_PROVIDER_DEFAULT": "mock", "CORS_ORIGINS": "[\"http://localhost:3000\",\"http://localhost:3001\"]"}},
+    {"name": "web-bank", "runtimeExecutable": "npx", "runtimeArgs": ["next", "dev", "apps/web-bank", "-p", "3001"], "port": 3001, "env": {"NEXT_PUBLIC_API_URL": "http://localhost:8000", "NEXT_DIST_DIR": ".next-preview"}}
+  ]
+}

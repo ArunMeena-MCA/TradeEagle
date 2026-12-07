@@ -1,0 +1,49 @@
+# Root uv workspace. `uv sync` installs every Python package in editable mode.
+[project]
+name = "tradeeagle"
+version = "0.1.0"
+description = "TradeEagle - AI-assisted trade document verification"
+requires-python = ">=3.12"
+dependencies = [
+  "te-core", "te-domain", "te-ai", "te-rules", "te-screening", "te-engine",
+  "te-api", "te-worker",
+]
+
+[tool.uv.workspace]
+members = ["packages/py-*", "apps/api", "apps/worker"]
+
+[tool.uv.sources]
+te-core = { workspace = true }
+te-domain = { workspace = true }
+te-ai = { workspace = true }
+te-rules = { workspace = true }
+te-screening = { workspace = true }
+te-engine = { workspace = true }
+te-api = { workspace = true }
+te-worker = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8", "mypy>=1.13", "httpx>=0.28"]
+
+[tool.ruff]
+line-length = 125
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003", "B008", "UP046"]  # B008: FastAPI Depends()
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages", "apps/api/tests"]
+addopts = "-q --import-mode=importlib"
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.ruff.lint.per-file-ignores]
+"apps/api/migrations/**" = ["S608"]  # DDL built from module constants, no user input
+"**/tests/**" = ["RUF059", "ASYNC221", "ASYNC240", "S603"]
+"packages/py-core/src/te_core/models/base.py" = ["RUF012"]  # SQLAlchemy declarative convention

@@ -1,0 +1,8 @@
+# Changes to AI behaviour, rules and audit need a second, specialised reviewer.
+/prompts/                    @tradeeagle/ai-ml @tradeeagle/domain
+/packages/py-rules/          @tradeeagle/backend @tradeeagle/domain
+/packages/py-ai/             @tradeeagle/ai-ml
+/packages/py-core/src/te_core/audit.py     @tradeeagle/security
+/packages/py-core/src/te_core/security.py  @tradeeagle/security
+/apps/api/migrations/        @tradeeagle/backend @tradeeagle/security
+/apps/web-bank/              @tradeeagle/frontend

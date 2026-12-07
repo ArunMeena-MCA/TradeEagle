@@ -1,0 +1,27 @@
+# Normalise text to LF in the repository; binary formats are never touched.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary: no line-ending conversion, no text diff (generated PDFs can look like text to git's heuristic)
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.tif binary
+*.tiff binary
+*.webp binary
+*.zip binary
+*.xlsx binary
+*.docx binary
+*.woff binary
+*.woff2 binary
+
+# Lock files: treat as generated in diffs
+uv.lock linguist-generated=true -diff
+package-lock.json linguist-generated=true -diff

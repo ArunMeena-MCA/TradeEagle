@@ -1,0 +1,30 @@
+image:
+  python: registry.example.com/tradeeagle/py:0.1.0
+  webBank: registry.example.com/tradeeagle/web-bank:0.1.0
+
+region: IN
+
+# Non-secret config; secrets come from an ExternalSecret (Vault / AWS Secrets Manager) named below.
+env:
+  ENV: prod
+  REGION: IN
+  PIPELINE_MODE: celery
+  STORAGE_BACKEND: s3
+  S3_BUCKET: tradeeagle-docs-ap-south-1
+  S3_REGION: ap-south-1
+  AUTH_MODE: oidc
+  OIDC_ISSUER: https://auth.example.com/realms/tradeeagle
+  LLM_PROVIDER_DEFAULT: anthropic
+  OCR_PROVIDER: azure_di
+  REDACTION_LEVEL_DEFAULT: pii
+existingSecret: tradeeagle-secrets   # DATABASE_URL, REDIS_URL, ANTHROPIC_API_KEY, AZURE_DI_KEY, DATA_KEY_B64 ...
+
+api:
+  replicas: 3
+  resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "2", memory: 2Gi}}
+
+worker:
+  minReplicas: 2
+  maxReplicas: 20
+  queueLengthTarget: 5   # KEDA: one worker per 5 queued pipeline jobs
+  resources: {requests: {cpu: "1", memory: 1Gi}, limits: {cpu: "2", memory: 3Gi}}

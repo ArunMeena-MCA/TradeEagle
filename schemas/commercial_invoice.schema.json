@@ -1,0 +1,523 @@
+{
+  "$defs": {
+    "DocType": {
+      "enum": [
+        "commercial_invoice",
+        "bill_of_lading",
+        "air_waybill",
+        "insurance_document",
+        "certificate_of_origin",
+        "packing_list",
+        "weight_list",
+        "inspection_certificate",
+        "beneficiary_certificate",
+        "draft_bill_of_exchange",
+        "other"
+      ],
+      "title": "DocType",
+      "type": "string"
+    },
+    "Evidenced_Decimal_": {
+      "additionalProperties": false,
+      "properties": {
+        "raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "line_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Keys",
+          "type": "array"
+        },
+        "page_no": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page No"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "default": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "grounding_score": {
+          "default": 0.0,
+          "title": "Grounding Score",
+          "type": "number"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "title": "Evidenced[Decimal]",
+      "type": "object"
+    },
+    "Evidenced_bool_": {
+      "additionalProperties": false,
+      "properties": {
+        "raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "line_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Keys",
+          "type": "array"
+        },
+        "page_no": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page No"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "default": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "grounding_score": {
+          "default": 0.0,
+          "title": "Grounding Score",
+          "type": "number"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "title": "Evidenced[bool]",
+      "type": "object"
+    },
+    "Evidenced_date_": {
+      "additionalProperties": false,
+      "properties": {
+        "raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "line_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Keys",
+          "type": "array"
+        },
+        "page_no": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page No"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "default": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "grounding_score": {
+          "default": 0.0,
+          "title": "Grounding Score",
+          "type": "number"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "title": "Evidenced[date]",
+      "type": "object"
+    },
+    "Evidenced_str_": {
+      "additionalProperties": false,
+      "properties": {
+        "raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "line_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Keys",
+          "type": "array"
+        },
+        "page_no": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page No"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "default": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "grounding_score": {
+          "default": 0.0,
+          "title": "Grounding Score",
+          "type": "number"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "title": "Evidenced[str]",
+      "type": "object"
+    },
+    "LineItem": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/Evidenced_str_"
+        },
+        "quantity": {
+          "$ref": "#/$defs/Evidenced_Decimal_"
+        },
+        "unit": {
+          "$ref": "#/$defs/Evidenced_str_"
+        },
+        "unit_price": {
+          "$ref": "#/$defs/Evidenced_Decimal_"
+        },
+        "amount": {
+          "$ref": "#/$defs/Evidenced_Decimal_"
+        }
+      },
+      "title": "LineItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "doc_type": {
+      "$ref": "#/$defs/DocType",
+      "default": "commercial_invoice"
+    },
+    "document_number": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "issue_date": {
+      "$ref": "#/$defs/Evidenced_date_"
+    },
+    "issuer_name": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "lc_number_reference": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "signed": {
+      "$ref": "#/$defs/Evidenced_bool_"
+    },
+    "title": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "goods_description": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "seller_name": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "seller_address": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "buyer_name": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "buyer_address": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "currency": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "total_amount": {
+      "$ref": "#/$defs/Evidenced_Decimal_"
+    },
+    "incoterm": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "incoterm_place": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "country_of_origin": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "port_of_loading": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "port_of_discharge": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "total_quantity": {
+      "$ref": "#/$defs/Evidenced_Decimal_"
+    },
+    "quantity_unit": {
+      "$ref": "#/$defs/Evidenced_str_"
+    },
+    "line_items": {
+      "items": {
+        "$ref": "#/$defs/LineItem"
+      },
+      "title": "Line Items",
+      "type": "array"
+    }
+  },
+  "title": "CommercialInvoice",
+  "type": "object"
+}
