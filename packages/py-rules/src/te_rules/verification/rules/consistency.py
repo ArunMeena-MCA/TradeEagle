@@ -29,6 +29,7 @@ from te_rules.verification.rules.common import (
     contains,
     lc_text,
     norm_ref,
+    peers,
     same_party,
 )
 
@@ -48,7 +49,7 @@ def numbers_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         mine = val(d, f)
         if mine is None:
             continue
-        others = [(o, val(o, f)) for o in ctx.docs if o.id != d.id and val(o, f) is not None]
+        others = [(o, val(o, f)) for o in peers(ctx, d) if val(o, f) is not None]
         if not others:
             continue
         compared.append(label)
@@ -101,9 +102,9 @@ def ids_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
             bad.append((f"quotes {label} '{quoted}', actual is '{actual}'", f, owner, owner_f))
     mine = raw(d, "container_number") or raw(d, "container_numbers")
     if mine:
-        for o in ctx.docs:
+        for o in peers(ctx, d):
             theirs = raw(o, "container_number") or raw(o, "container_numbers")
-            if o.id != d.id and theirs:
+            if theirs:
                 checked.append("container")
                 a, b = set(norm_ref(x)[:11] for x in mine.replace(",", "/").split("/")), norm_ref(theirs)
                 if not any(x and x in b for x in a):
@@ -111,8 +112,8 @@ def ids_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                                 "container_number"))
                 break
     vessel = raw(d, "vessel_name")
-    bl = ctx.first(DocType.BILL_OF_LADING)
-    if vessel and bl and bl.id != d.id and raw(bl, "vessel_name"):
+    bl = next((o for o in peers(ctx, d) if o.doc_type == DocType.BILL_OF_LADING), None)
+    if vessel and bl and raw(bl, "vessel_name"):
         checked.append("vessel")
         a, b = norm_ref(vessel.split("/")[0]), norm_ref(raw(bl, "vessel_name").split("/")[0])
         if a not in b and b not in a:

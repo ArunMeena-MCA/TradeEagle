@@ -161,3 +161,31 @@ async def test_mt700_text_credit_is_parsed_without_ai(client):
     packs = (await client.get(f"{API}/verification/packs", headers=h)).json()
     ref = next(p for p in packs if p["id"] == pack_id)["reference"]
     assert ref["lc_number"] == "ILC-2026-000101"
+
+
+async def test_delete_document_and_pack(client):
+    h = await login(client, "examiner@demo-bank.test", ["examiner"])
+    pack_pdf = (DOCS / "Import_LC_Complete_Document_Pack.pdf").read_bytes()
+    inv_pdf = (DOCS / "06_Commercial_Invoice.pdf").read_bytes()
+    r = await client.post(f"{API}/verification/documents?wait=true", headers=h, data={"pack_name": "to delete"},
+                          files=[("files", ("pack.pdf", pack_pdf, "application/pdf")),
+                                 ("files", ("inv.pdf", inv_pdf, "application/pdf"))])
+    pack_id = r.json()["pack"]["id"]
+    rows = (await client.get(f"{API}/verification/documents?pack_id={pack_id}", headers=h)).json()["items"]
+    inv = next(x for x in rows if x["filename"] == "inv.pdf")
+    part = next(x for x in rows if x["filename"] == "pack.pdf" and x["page_from"] == 8)
+    other = next(x for x in rows if x["filename"] == "pack.pdf" and x["id"] != part["id"])
+
+    r = await client.delete(f"{API}/verification/documents/{inv['id']}", headers=h)
+    assert r.status_code == 200 and r.json()["pack"]["counts"]["documents"] == 14, r.text
+    assert (await client.get(f"{API}/verification/documents/{inv['id']}", headers=h)).status_code == 404
+    # deleting one part of a multi-document PDF keeps the other parts and the stored file they share
+    assert (await client.delete(f"{API}/verification/documents/{part['id']}", headers=h)).status_code == 200
+    assert (await client.get(f"{API}/verification/documents/{other['id']}/file", headers=h)).status_code == 200
+    assert (await client.delete(f"{API}/verification/documents/{part['id']}", headers=h)).status_code == 404
+
+    r = await client.delete(f"{API}/verification/packs/{pack_id}", headers=h)
+    assert r.status_code == 200 and r.json() == {"deleted": True, "documents": 13}, r.text
+    assert all(p["id"] != pack_id for p in (await client.get(f"{API}/verification/packs", headers=h)).json())
+    assert (await client.get(f"{API}/verification/documents/{other['id']}", headers=h)).status_code == 404
+    assert (await client.delete(f"{API}/verification/packs/{pack_id}", headers=h)).status_code == 404

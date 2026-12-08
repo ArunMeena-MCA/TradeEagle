@@ -22,7 +22,52 @@ ALL_KNOWN = PRE_ISSUANCE + SHIPMENT
 TRANSPORT = (DocType.BILL_OF_LADING, DocType.AIR_WAYBILL)
 
 __all__ = ["ALL_KNOWN", "CREDIT", "PRE_ISSUANCE", "SHIPMENT", "TRANSPORT", "contains", "is_bic", "issuing_bank_name",
-           "lc_text", "norm_ref", "same_party", "same_place", "shipment_date", "tolerance_pct"]
+           "lc_text", "norm_ref", "peers", "same_document", "same_party", "same_place", "shipment_date",
+           "signature_evidence", "tolerance_pct"]
+
+# Text that shows a document was actually signed or authenticated, as opposed to a printed signature box.
+_SIGNED_MARK = re.compile(r"DIGITALLY SIGNED|ELECTRONICALLY SIGNED|E-SIGNED|SIGNED BY\s+[A-Z]|\bSD/-|\(SD\.?\)", re.I)
+# Captions printed on a blank form: they show where a signature goes, not that one is there.
+_SIGNATURE_BLOCK = re.compile(r"AUTHORI[SZ]ED (SIGNATORY|SIGNATURE)|SIGNATURE|SIGNED (AS|FOR)\b|"
+                              r"\bAS (THE )?(CARRIER|MASTER)\b|AGENT (FOR|ON BEHALF OF)", re.I)
+
+
+def signature_evidence(d: VDoc) -> tuple[str, str | None]:
+    """('signed', evidence) | ('block', caption) | ('none', None).
+
+    A text layer cannot show handwriting or an image of a signature, so a printed caption such as 'AUTHORISED
+    SIGNATORY' or 'Carrier signature' only proves there is a place for one ('block')."""
+    for s in (raw(d, "signatory_name"), raw(d, "signed")):
+        if s and (_SIGNED_MARK.search(s) or not _SIGNATURE_BLOCK.search(s)):
+            return "signed", s.strip()
+    text = d.text or ""
+    if m := _SIGNED_MARK.search(text):
+        return "signed", next(ln.strip() for ln in text.splitlines() if m.group(0) in ln)
+    for s in (raw(d, "signed"), raw(d, "signatory_name")):
+        if s:
+            return "block", " ".join(s.split())
+    if m := _SIGNATURE_BLOCK.search(text):
+        return "block", next(ln.strip() for ln in text.splitlines() if m.group(0) in ln)
+    return "none", None
+
+
+def same_document(a: VDoc, b: VDoc) -> bool:
+    """True when two entries of a pack are the same document presented more than once: the same page of an identical
+    file, or the same document type with the same document number (e.g. a PDF and a scan of one B/L)."""
+    if a.id == b.id:
+        return False
+    if a.sha256 and a.sha256 == b.sha256 and a.page_from == b.page_from:
+        return True
+    if a.doc_type == b.doc_type and a.doc_type != DocType.OTHER:
+        na_, nb = norm_ref(raw(a, "document_number")), norm_ref(raw(b, "document_number"))
+        return bool(na_) and na_ == nb
+    return False
+
+
+def peers(ctx: PackContext, d: VDoc) -> list[VDoc]:
+    """The other documents of the pack, without further copies of this same document - comparing a document with a
+    copy of itself proves nothing."""
+    return [o for o in ctx.docs if o.id != d.id and not same_document(d, o)]
 
 
 def container_check_digit_ok(number: str) -> bool | None:

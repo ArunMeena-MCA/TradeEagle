@@ -155,6 +155,15 @@ async def reverify(pack_id: uuid.UUID, wait: bool = False, p: Principal = Depend
     return {"status": "queued"}
 
 
+@router.delete("/packs/{pack_id}")
+async def delete_pack(pack_id: uuid.UUID, p: Principal = Depends(perm("documents:verify")),
+                      session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Delete a pack, all its documents and their stored files."""
+    n = await vs.delete_pack(session, get_services().storage, p, pack_id)
+    await session.commit()
+    return {"deleted": True, "documents": n}
+
+
 # ---------------------------------------------------------------- documents
 @router.post("/documents")
 async def upload_documents(files: list[UploadFile] = File(...), pack_id: uuid.UUID | None = Form(None),
@@ -227,6 +236,16 @@ async def retry_document(doc_id: uuid.UUID, wait: bool = False, p: Principal = D
     pack_id = await vs.retry_document(session, p, doc_id)
     await session.commit()
     return {"status": await _start_processing(pack_id, p, wait)}
+
+
+@router.delete("/documents/{doc_id}")
+async def delete_document(doc_id: uuid.UUID, p: Principal = Depends(perm("documents:verify")),
+                          session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Delete one document; the rest of its pack is re-checked without it (the pack itself is kept)."""
+    pack_id = await vs.delete_document(session, get_services().storage, p, doc_id)
+    await session.commit()
+    pack = await session.get(VerificationPack, pack_id)
+    return {"deleted": True, "pack": (await _packs(session, [pack]))[0] if pack else None}
 
 
 class ReviewBody(BaseModel):

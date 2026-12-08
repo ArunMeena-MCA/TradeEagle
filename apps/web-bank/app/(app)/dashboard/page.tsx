@@ -14,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   ShieldExclamationPoint,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -25,7 +26,7 @@ import {
   type VerificationStatus,
   type VerificationUploadResponse,
 } from "@tradeeagle/api-client";
-import { Button, EmptyState, ErrorBanner, Input, Select, Spinner, cn, fmtMoney, fmtPct, relativeTime, useAsync } from "@tradeeagle/ui";
+import { Button, EmptyState, ErrorBanner, Input, Modal, Select, Spinner, cn, fmtMoney, fmtPct, relativeTime, useAsync } from "@tradeeagle/ui";
 import { useAuth } from "@/lib/auth-context";
 import { docStage } from "@/lib/stages";
 import { PageHeader } from "@/components/AppShell";
@@ -200,6 +201,33 @@ export default function DashboardPage() {
     }
   };
 
+  // ---- deleting a document or a whole pack (always confirmed first)
+  const [toDelete, setToDelete] = useState<
+    { kind: "doc"; doc: VerificationDocSummary } | { kind: "pack"; pack: VerificationPack } | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const confirmDelete = async () => {
+    if (!toDelete) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      if (toDelete.kind === "doc") {
+        await api.deleteVerificationDocument(toDelete.doc.id);
+      } else {
+        await api.deleteVerificationPack(toDelete.pack.id);
+        if (packId === toDelete.pack.id) setPackId("");
+        setOffset(0);
+      }
+      setToDelete(null);
+      await reloadAll();
+    } catch (e) {
+      setActionError(errorMessage(e));
+      setToDelete(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const clearFilters = () => {
     setStatusFilter("all");
     setPackId("");
@@ -233,6 +261,21 @@ export default function DashboardPage() {
             {packId && (
               <Button size="sm" onClick={() => void reverify()} loading={reverifying} title="Re-run all rules on this pack">
                 <RotateCcw size={14} /> Re-run checks
+              </Button>
+            )}
+            {selectedPack && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setToDelete({ kind: "pack", pack: selectedPack })}
+                disabled={selectedPack.counts.processing > 0}
+                title={
+                  selectedPack.counts.processing > 0
+                    ? "Documents of this pack are still being processed"
+                    : "Delete this pack and all its documents"
+                }
+              >
+                <Trash2 size={14} /> Delete pack
               </Button>
             )}
             <Button size="sm" onClick={() => void reloadAll()} loading={list.loading && !busy} aria-label="Refresh">
@@ -372,7 +415,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_44px] gap-4 border-b border-line/10 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-faint lg:grid">
+          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_80px] gap-4 border-b border-line/10 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-faint lg:grid">
             <span>Document</span>
             <span>Pipeline</span>
             <span>Checks</span>
@@ -383,7 +426,14 @@ export default function DashboardPage() {
           <ul className="divide-y divide-line/[0.07]">
             <AnimatePresence initial={false}>
               {items.map((d, i) => (
-                <DocRow key={d.id} doc={d} index={i} retrying={retrying.has(d.id)} onRetry={() => void retry(d.id)} />
+                <DocRow
+                  key={d.id}
+                  doc={d}
+                  index={i}
+                  retrying={retrying.has(d.id)}
+                  onRetry={() => void retry(d.id)}
+                  onDelete={() => setToDelete({ kind: "doc", doc: d })}
+                />
               ))}
             </AnimatePresence>
           </ul>
@@ -439,6 +489,41 @@ export default function DashboardPage() {
           <Legend />
         </div>
       </div>
+
+      <Modal
+        open={!!toDelete}
+        onClose={() => !deleting && setToDelete(null)}
+        title={toDelete?.kind === "pack" ? "Delete pack" : "Delete document"}
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setToDelete(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => void confirmDelete()} loading={deleting}>
+              <Trash2 size={14} /> Delete
+            </Button>
+          </>
+        }
+      >
+        {toDelete?.kind === "pack" ? (
+          <p className="text-sm leading-6 text-muted">
+            Delete pack <span className="font-medium text-ink">{toDelete.pack.name}</span> and all{" "}
+            <span className="font-medium text-ink">{toDelete.pack.counts.documents}</span> document
+            {toDelete.pack.counts.documents === 1 ? "" : "s"} in it, with their uploaded files and results? This
+            can&apos;t be undone.
+          </p>
+        ) : toDelete?.kind === "doc" ? (
+          <p className="text-sm leading-6 text-muted">
+            Delete <span className="font-medium text-ink">{toDelete.doc.doc_type_label}</span>{" "}
+            <span className="font-mono text-xs text-faint">
+              ({toDelete.doc.filename}
+              {isPartOfFile(toDelete.doc) ? `, ${pageRangeLabel(toDelete.doc.page_from, toDelete.doc.page_to)}` : ""})
+            </span>{" "}
+            from pack <span className="font-medium text-ink">{toDelete.doc.pack_name}</span>? The other documents in the
+            pack are re-checked without it. This can&apos;t be undone.
+          </p>
+        ) : null}
+      </Modal>
     </div>
   );
 }
@@ -555,11 +640,13 @@ function DocRow({
   index,
   retrying,
   onRetry,
+  onDelete,
 }: {
   doc: VerificationDocSummary;
   index: number;
   retrying: boolean;
   onRetry: () => void;
+  onDelete: () => void;
 }) {
   const router = useRouter();
   const href = `/dashboard/documents/${d.id}`;
@@ -576,7 +663,7 @@ function DocRow({
       onClick={() => router.push(href)}
       className={cn(
         "group relative grid cursor-pointer grid-cols-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-haze/[0.035]",
-        "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_44px] lg:gap-4",
+        "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_80px] lg:gap-4",
       )}
     >
       {/* accent rail */}
@@ -640,7 +727,7 @@ function DocRow({
         <VerificationTag status={d.status} review={d.review} />
       </div>
 
-      <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+      <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           disabled={running || retrying}
@@ -655,6 +742,16 @@ function DocRow({
           )}
         >
           <RotateCcw size={14} className={cn(retrying && "animate-spin")} />
+        </button>
+        <button
+          type="button"
+          disabled={running || retrying}
+          onClick={onDelete}
+          title={running ? "Already being processed" : "Delete this document from its pack"}
+          aria-label={`Delete ${d.filename}`}
+          className="flex h-8 w-8 items-center justify-center rounded-lg border border-line/10 text-faint opacity-0 transition-all hover:border-bad/40 hover:bg-bad/10 hover:text-bad focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <Trash2 size={14} />
         </button>
       </div>
     </motion.li>

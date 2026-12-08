@@ -242,7 +242,9 @@ def _apply_reading(svc: Any, row: VerifiedDocument, reading: _Reading, session: 
         sources = {pg.text_source for pg in pages}
         d.file_info = {**row.file_info, "text_source": sources.pop() if len(sources) == 1 else "mixed",
                        "ocr_engine": ",".join(sorted({pg.engine for pg in pages})),
-                       "ocr_confidence": round(min((pg.mean_confidence for pg in pages), default=1.0), 3)}
+                       # a scanned page nothing was read from has no OCR confidence, not a perfect one
+                       "ocr_confidence": round(min((pg.mean_confidence if pg.lines or pg.text_source == "native"
+                                                    else 0.0 for pg in pages), default=1.0), 3)}
         if res is None:
             d.extracted = model_for(seg.doc_type)(doc_type=DocType.OTHER).model_dump(mode="json")
             d.extraction = None
@@ -426,6 +428,57 @@ async def retry_document(session: AsyncSession, p: Principal, doc_id: uuid.UUID)
     await record_audit(session, "verification.retry_requested", "verified_document", head.id,
                        {"filename": head.filename, "parts_removed": len(parts) - 1})
     return d.pack_id
+
+
+async def _drop_files(session: AsyncSession, storage: ObjectStorage, keys: set[str]) -> None:
+    """Delete stored files no remaining document points at (one PDF can back several logical documents)."""
+    if not keys:
+        return
+    still = set((await session.execute(select(VerifiedDocument.storage_key).where(
+        VerifiedDocument.storage_key.in_(keys)))).scalars())
+    for key in keys - still:
+        try:
+            await storage.delete(key)
+        except Exception:  # a missing object must not block removing the record
+            log.warning("could not delete stored file %s", key, exc_info=True)
+
+
+async def delete_document(session: AsyncSession, storage: ObjectStorage, p: Principal, doc_id: uuid.UUID
+                          ) -> uuid.UUID:
+    """Remove one document from its pack and re-check the documents left. Returns the pack id."""
+    d = await session.get(VerifiedDocument, doc_id)
+    if d is None:
+        raise NotFound("document not found")
+    if d.status in ACTIVE:
+        raise ValidationFailed("document is being processed - wait for it to finish before deleting it")
+    pack_id, key = d.pack_id, d.storage_key
+    await record_audit(session, "verification.document_deleted", "verified_document", d.id,
+                       {"pack_id": str(pack_id), "filename": d.filename, "sha256": d.sha256,
+                        "pages": [d.page_from, d.page_to], "doc_type": d.doc_type, "status": d.status})
+    await session.delete(d)
+    await session.flush()
+    await _drop_files(session, storage, {key})
+    await evaluate_pack(session, get_services(), pack_id)  # e.g. a document the credit calls for is now missing
+    return pack_id
+
+
+async def delete_pack(session: AsyncSession, storage: ObjectStorage, p: Principal, pack_id: uuid.UUID) -> int:
+    """Remove a pack with all its documents and stored files. Returns how many documents were removed."""
+    pack = await session.get(VerificationPack, pack_id)
+    if pack is None:
+        raise NotFound("pack not found")
+    rows = (await session.execute(select(VerifiedDocument).where(VerifiedDocument.pack_id == pack_id))).scalars().all()
+    if any(r.status in ACTIVE for r in rows):
+        raise ValidationFailed("documents of this pack are being processed - wait for them to finish before deleting it")
+    await record_audit(session, "verification.pack_deleted", "verification_pack", pack.id,
+                       {"name": pack.name, "documents": len(rows), "filenames": sorted({r.filename for r in rows})})
+    keys = {r.storage_key for r in rows}
+    for r in rows:
+        await session.delete(r)
+    await session.delete(pack)
+    await session.flush()
+    await _drop_files(session, storage, keys)
+    return len(rows)
 
 
 async def resume_interrupted() -> int:

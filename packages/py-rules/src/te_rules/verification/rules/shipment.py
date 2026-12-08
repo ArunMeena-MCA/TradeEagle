@@ -249,8 +249,9 @@ def bl_consignee(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
        refs=["UCP600 20(a)(i)", "UCP600 20(a)(ii)", "UCP600 20(a)(iv)", "UCP600 27", "ISBP745 A6", "ISBP821 E25"],
        description="Carrier named; clean (no clause declaring defective goods or packaging - the word 'clean' is not "
                    "needed); on board; freight marked as required by the trade term/credit; full set of originals "
-                   "issued as stated; signed by the carrier, master or a named agent. A copy B/L asked for by the "
-                   "credit is not examined under these original-document rules.")
+                   "issued as stated; the signatory's capacity (carrier, master or named agent) shown - whether it "
+                   "is actually signed is VR-006. A copy B/L asked for by the credit is not examined under these "
+                   "original-document rules.")
 def bl_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     item = required_for(ctx, BL)
     if looks_copy(d) and (item is None or item.copies_only):
@@ -288,7 +289,7 @@ def bl_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     elif m:
         issues.append("number of originals issued not shown")
     if re.search(r"\bAS (THE )?(CARRIER|MASTER)|AGENT (FOR|ON BEHALF OF)", up) or raw(d, "signatory_capacity"):
-        good.append("signed for the carrier")
+        good.append("signing capacity shown (carrier / master / agent)")
     else:
         issues.append("signatory capacity (carrier/master/agent) not shown")
     if issues:
@@ -551,35 +552,90 @@ def inspection(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         yield ok(inspection, sentence(", ".join(good)) + "." if good else "No issues found.", ev(d, "conclusion"))
 
 
+_TENOR_BASIS = (("B/L date", r"BILL OF LADING|\bB/?L\b|ON BOARD"), ("air waybill date", r"AIR ?WAYBILL|\bAWB\b"),
+                ("shipment date", r"SHIPMENT|DISPATCH"), ("invoice date", r"INVOICE"),
+                ("acceptance", r"ACCEPTANCE"), ("presentation", r"PRESENTATION|NEGOTIATION"), ("sight", r"SIGHT"))
+
+
+def _tenor(text: str | None) -> tuple[int, str] | None:
+    """'90 DAYS AFTER BILL OF LADING DATE' -> (90, 'B/L date'); 'AT SIGHT' -> (0, 'sight'); unreadable -> None."""
+    u = " ".join((text or "").upper().split())
+    if m := re.search(r"(\d{1,3})\s*DAYS?\s*(?:AFTER|FROM)?\s*(.*)", u):
+        basis = next((name for name, pat in _TENOR_BASIS if re.search(pat, m.group(2))), None)
+        return (int(m.group(1)), basis) if basis else None
+    return (0, "sight") if re.search(r"\bSIGHT\b", u) else None
+
+
+def _tenor_label(t: tuple[int, str]) -> str:
+    return "at sight" if t == (0, "sight") else f"{t[0]} days after {t[1]}"
+
+
+def _drawee_name(ctx: PackContext, req: str) -> str | None:
+    """The bank the draft must be drawn on, by name: 42a when it is a name, else the credit's own wording
+    ('DRAFTS ... DRAWN ON <bank>'), else the issuing bank when 42a is the issuer's BIC or is absent."""
+    lc = ctx.lc_doc
+    drawee = raw(lc, "drawee") if lc else None
+    if drawee and not is_bic(drawee):
+        return drawee
+    if m := re.search(r"DRAFTS?\b[^.]*?\bDRAWN (?:AT SIGHT )?ON ([A-Z0-9 &'()-]+?)(?:,|\.|\s+FOR\b|$)", req, re.M):
+        return m.group(1).strip()
+    issuer = (raw(lc, "issuing_bank") or raw(lc, "sender_bic") or "") if lc else ""
+    if not drawee or (is_bic(issuer) and issuer[:8] == drawee[:8]):
+        return issuing_bank_name(ctx)
+    return None
+
+
 @vrule("VR-055", "Draft drawn as required", category=CAT, severity=Sev.MAJOR,
        applies_to=[DocType.DRAFT_BILL_OF_EXCHANGE], refs=["UCP600 6(c)", "ISBP821 B"],
-       description="Draft for the invoice value, at the tenor required, drawn on the bank named in the credit and "
-                   "marked as drawn under the credit.")
+       description="Draft for the invoice value (never above the credit amount), at the tenor stated in the credit "
+                   "(42C), drawn on the bank named in the credit - never on the applicant - and marked as drawn "
+                   "under the credit.")
 def draft_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     inv, lc = ctx.first(INV), ctx.lc_doc
     issues, good = [], []
     amt, total = val(d, "amount"), val(inv, "total_amount")
+    ccy, lc_ccy = (raw(d, "currency") or "").upper(), (raw(lc, "currency") or "").upper()
+    if ccy and lc_ccy and ccy != lc_ccy:
+        issues.append(f"currency {ccy}, credit is in {lc_ccy}")
     if amt is not None and total is not None:
         (issues if amt != total else good).append(f"amount {amt:,.2f} vs invoice {total:,.2f}"
                                                   if amt != total else f"amount = invoice {amt:,.2f}")
+    elif amt is not None and (lc_amt := val(lc, "amount")) is not None:
+        cap = Decimal(lc_amt) * (1 + tolerance_pct(ctx) / 100)
+        if amt > cap:
+            issues.append(f"amount {amt:,.2f} exceeds the credit amount ({cap:,.2f} with tolerance)")
+        else:
+            good.append(f"amount {amt:,.2f} within the credit amount")
     req = lc_text(ctx).upper()
-    if "AT SIGHT" in req or "SIGHT PAYMENT" in req or "SIGHT" in (raw(lc, "drafts_at") or "").upper():
-        (good if "SIGHT" in (raw(d, "tenor") or d.text or "").upper() else issues).append("at sight")
+    want = _tenor(raw(lc, "drafts_at")) if lc else None
+    if want is None and ("AT SIGHT" in req or "SIGHT PAYMENT" in req):
+        want = (0, "sight")
+    if want is not None:
+        if _tenor(raw(d, "tenor")) == want:
+            good.append(f"tenor {_tenor_label(want)}")
+        else:
+            issues.append(f"tenor '{raw(d, 'tenor') or 'not shown'}', credit: {_tenor_label(want)}")
     drawee = raw(lc, "drawee") if lc else None  # MT700 42a
-    m = re.search(r"DRAWN AT SIGHT ON ([A-Z0-9 .,&'-]+?)(?: FOR|,)", req)
-    bank = (drawee if drawee and not is_bic(drawee) else None) or issuing_bank_name(ctx) or (
-        m.group(1) if m else None)
-    if drawee and is_bic(drawee) and not bank:
-        yield manual(draft_terms, f"The credit names the drawee by BIC {drawee}: confirm the draft is drawn on "
-                                  "that bank.", ev(d, "drawee"))
+    bank = _drawee_name(ctx, req)
+    drawn_on = raw(d, "drawee") or ""
+    first_line = drawn_on.split("\n")[0].split(",")[0]
+    applicant = raw(lc, "applicant_name") if lc else None
+    if drawn_on and applicant and same_party(first_line, applicant):
+        issues.append("drawn on the applicant (not allowed, UCP 600 6(c))")
     elif bank:
         name = bank.split(",")[0].strip()  # "GULF MERIDIAN BANK PJSC, DUBAI" -> the bank, without its city
-        drawn_on = raw(d, "drawee") or ""
-        ok_ = same_party(drawn_on.split(",")[0], name) or contains(drawn_on, name)
+        ok_ = same_party(first_line, name) or contains(drawn_on, name)
         (good if ok_ else issues).append(f"drawn on {name}" if ok_ else f"drawn on '{drawn_on}', credit: {name}")
+    elif drawee and is_bic(drawee):
+        yield manual(draft_terms, f"The credit names the drawee by BIC {drawee}: confirm the draft is drawn on "
+                                  "that bank.", ev(d, "drawee"))
     if ctx.lc_number and norm_ref(ctx.lc_number) not in norm_ref(d.text):
         issues.append("not marked as drawn under the credit")
+    elif ctx.lc_number:
+        good.append("marked as drawn under the credit")
     if issues:
         yield fail(draft_terms, "Draft: " + "; ".join(issues) + ".", ev(d, "amount"), ev(d, "drawee"))
+    elif good:
+        yield ok(draft_terms, "Draft " + ", ".join(good) + ".", ev(d, "amount"), ev(d, "drawee"), ev(d, "tenor"))
     else:
-        yield ok(draft_terms, "Draft " + ", ".join(good) + ".", ev(d, "amount"), ev(d, "drawee"))
+        yield na(draft_terms, NO_LC if lc is None else "Nothing on the draft could be compared with the credit.")

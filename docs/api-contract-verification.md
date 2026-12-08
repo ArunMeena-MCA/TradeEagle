@@ -97,7 +97,12 @@ type RulebookEntry = { id: string; title: string; category: string; severity: Ru
 - `POST /verification/documents/{id}/retry` → `{ status: "queued" | "done" }` — read this document again from scratch
   (OCR + AI extraction; a multi-document file is re-read as a whole) and re-check its pack. 422 while it is
   queued/processing. Uses AI quota.
+- `DELETE /verification/documents/{id}` → `{ deleted: true; pack: VerificationPack | null }` — removes one logical
+  document (other parts of the same file stay; the stored file goes with its last part) and re-checks the rest of
+  the pack. 422 while it is queued/processing. Audited.
 - `POST /verification/packs/{id}/reverify` → `{ status: "queued" | "done" }` (re-runs the rules on the whole pack)
+- `DELETE /verification/packs/{id}` → `{ deleted: true; documents: number }` — removes the pack, all its documents
+  and stored files. 422 while any of its documents is queued/processing. Audited.
 - `GET  /verification/rules` → `RulebookEntry[]`
 
 All timestamps are ISO-8601 with an explicit UTC offset.

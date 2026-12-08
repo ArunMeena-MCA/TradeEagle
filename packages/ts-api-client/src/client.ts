@@ -260,6 +260,12 @@ export function createClient(options: ClientOptions) {
     /** Read one document again (OCR + AI extraction) and re-check its pack. Uses AI quota. */
     retryVerificationDocument: (docId: string) =>
       request<{ status: "queued" | "done" }>("POST", `/verification/documents/${docId}/retry`),
+    /** Delete one document; the rest of its pack is re-checked without it. */
+    deleteVerificationDocument: (docId: string) =>
+      request<{ deleted: true; pack: VerificationPack | null }>("DELETE", `/verification/documents/${docId}`),
+    /** Delete a pack with all its documents and stored files. */
+    deleteVerificationPack: (packId: string) =>
+      request<{ deleted: true; documents: number }>("DELETE", `/verification/packs/${packId}`),
     listVerificationRules: () => request<RulebookEntry[]>("GET", "/verification/rules"),
 
     // ---- AI usage
