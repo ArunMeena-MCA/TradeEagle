@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from te_domain.documents import DocType
@@ -37,12 +37,14 @@ from te_rules.verification.rules.common import (
     shipment_date,
     tolerance_pct,
 )
+from te_rules.verification.rules.content import parse_date
 from te_rules.verification.rules.credit import (
     country,
     credit_origin,
     looks_copy,
     next_banking_day,
     origin_in_text,
+    other_country,
     presentation_date,
     required_for,
     same_country,
@@ -184,17 +186,53 @@ def inv_incoterm(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
 
 
 # ---------------------------------------------------------------- transport (UCP 600 Art. 20 / 23)
-@vrule("VR-044", "Shipped by the latest shipment date", category=CAT, severity=Sev.CRITICAL,
-       applies_to=[BL, DocType.AIR_WAYBILL], refs=["UCP600 20(a)(ii)", "UCP600 23(a)(iii)", "UCP600 29(c)"],
-       description="The date of shipment (on-board / flight date) must not be later than the latest shipment date. "
-                   "A bank closure that extends the expiry date does not extend the latest shipment date.")
-def shipped_on_time(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
+def shipment_window(ctx: PackContext) -> tuple[date | None, date | None, str]:
+    """(earliest, latest, source) from 44C, or the period of 44D ('BETWEEN 10 JAN 2027 AND 31 JAN 2027'; 'from',
+    'to', 'until' and 'between' include the dates named, UCP 600 3)."""
     lc = ctx.lc_doc
     latest = val(lc, "latest_shipment_date") if lc else None
+    period = (raw(lc, "shipment_period") or "") if lc else ""
+    if not period and lc is not None:
+        m = re.search(r":44D:\s*(.+)", lc.text or "")
+        period = m.group(1) if m else ""
+    d8 = r"(\d{1,2}[ -][A-Z]{3,9}[ -]\d{4}|\d{6})"
+    m = re.search(rf"(?:BETWEEN|FROM)\s+{d8}\s+(?:AND|TO|UNTIL|TILL)\s+{d8}", period.upper())
+    if not m:
+        return None, latest, "44C"
+
+    def day(s: str) -> date | None:
+        if s.isdigit():
+            try:
+                return date(2000 + int(s[:2]), int(s[2:4]), int(s[4:]))
+            except ValueError:
+                return None
+        return parse_date(s.replace("-", " "))
+
+    first, last = day(m.group(1)), day(m.group(2))
+    return first, latest or last, "44D" if latest is None else "44C"
+
+
+@vrule("VR-044", "Shipped within the shipment period", category=CAT, severity=Sev.CRITICAL,
+       applies_to=[BL, DocType.AIR_WAYBILL], refs=["UCP600 3", "UCP600 20(a)(ii)", "UCP600 23(a)(iii)",
+                                                     "UCP600 29(c)"],
+       description="The date of shipment (on-board / flight date) must not be later than the latest shipment date "
+                   "(44C) and must fall within any shipment period (44D: 'between ... and ...' includes both "
+                   "dates). A bank closure that extends the expiry date does not extend the latest shipment date.")
+def shipped_on_time(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
+    lc = ctx.lc_doc
+    earliest, latest, src = shipment_window(ctx) if lc else (None, None, "")
     f = "on_board_date" if d.doc_type == BL else "flight_date"
     shipped = val(d, f) or val(d, "issue_date")
-    if latest is None or shipped is None:
+    if (latest is None and earliest is None) or shipped is None:
         yield na(shipped_on_time, NO_LC if lc is None else "Shipment date not available.")
+    elif earliest is not None and shipped < earliest:
+        yield fail(shipped_on_time, f"Shipped {shipped:%d-%b-%Y}, before the shipment period starts "
+                                    f"({earliest:%d-%b-%Y}, field 44D).", ev(d, f), ev(lc, "shipment_period"))
+    elif latest is None:
+        yield ok(shipped_on_time, f"Shipped {shipped:%d-%b-%Y}, within the shipment period.", ev(d, f))
+    elif shipped > latest and src == "44D":
+        yield fail(shipped_on_time, f"Shipped {shipped:%d-%b-%Y}, after the end of the shipment period "
+                                    f"{latest:%d-%b-%Y} (field 44D).", ev(d, f), ev(lc, "shipment_period"))
     elif shipped > latest:
         yield fail(shipped_on_time, f"Shipped {shipped:%d-%b-%Y}, after the latest shipment date "
                                     f"{latest:%d-%b-%Y}.", ev(d, f), ev(lc, "latest_shipment_date"))
@@ -204,15 +242,40 @@ def shipped_on_time(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
 
 @vrule("VR-045", "Ports / route as in the credit", category=CAT, severity=Sev.CRITICAL, applies_to=[BL],
        refs=["UCP600 20(a)(iii)"],
-       description="Port of loading and port of discharge must be those stated in the credit.")
+       description="Port of loading and port of discharge must be those stated in the credit ('any port in X' = a "
+                   "port in that country). When the credit names a place of taking in charge / final destination "
+                   "(44A / 44B), a multimodal transport document must show them (UCP 600 19(a)(iii)).")
 def bl_ports(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     lc = ctx.lc_doc
     if lc is None:
         yield na(bl_ports, NO_LC)
         return
-    bad = [f"{f.replace('_', ' ')} '{raw(d, f)}' vs credit '{raw(lc, f)}'" for f in
-           ("port_of_loading", "port_of_discharge") if raw(d, f) and raw(lc, f) and not same_place(raw(lc, f),
-                                                                                                    raw(d, f))]
+    bad = []
+    for f in ("port_of_loading", "port_of_discharge"):
+        want, got = raw(lc, f), raw(d, f)
+        if not want or not got:
+            continue
+        anywhere = re.match(r"ANY (?:SEA)?PORTS? (?:IN|OF) (?:THE )?(.+)", want.strip().upper())
+        if anywhere:
+            if other_country(got, anywhere.group(1)):
+                bad.append(f"{f.replace('_', ' ')} '{got}' is not in {anywhere.group(1).title()} as the credit "
+                           "requires")
+        elif not same_place(want, got):
+            bad.append(f"{f.replace('_', ' ')} '{got}' vs credit '{want}'")
+    up = (d.text or "").upper()
+    for f, tag in (("place_of_receipt", "44A"), ("place_of_delivery", "44B")):
+        want = raw(lc, f)
+        if not want or want.upper().startswith("ANY "):
+            continue
+        got = (raw(d, f) or "").strip(" -")
+        if got and same_place(want, got):
+            continue
+        if not got:
+            if not contains(up, want.split(",")[0]):
+                bad.append(f"no {f.replace('_', ' ')} shown - the credit's carriage starts / ends at '{want}' "
+                           f"(field {tag}); a port-to-port document does not cover it")
+        else:
+            bad.append(f"{f.replace('_', ' ')} '{got}' vs credit '{want}' (field {tag})")
     if bad:
         yield fail(bl_ports, "; ".join(bad) + ".", ev(d, "port_of_loading"), ev(d, "port_of_discharge"))
     else:
@@ -226,8 +289,8 @@ def bl_ports(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
 def bl_consignee(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     lc = ctx.lc_doc
     text = lc_text(ctx).upper()
-    m = re.search(r"(?:MADE OUT |CONSIGNED )?TO (?:THE )?ORDER OF ([A-Z0-9 .,&'-]+?)(?:,|\bMARKED\b|\bNOTIFY\b|$)",
-                  text)
+    m = re.search(r"(?:MADE OUT |CONSIGNED )?TO (?:THE )?ORDER OF ([A-Z0-9 .&'-]+?)(?:,\s*([A-Z][A-Z .'-]{2,25}?))?"
+                  r"\s*(?:,|\bMARKED\b|\bNOTIFY\b|$)", text)
     cons, notify = raw(d, "consignee") or "", raw(d, "notify_party") or ""
     if lc is None:
         yield na(bl_consignee, NO_LC)
@@ -235,6 +298,12 @@ def bl_consignee(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     issues = []
     if m and not contains(cons, m.group(1).strip()):
         issues.append(f"consignee '{cons}', credit requires 'to order of {m.group(1).strip().title()}'")
+    elif m and m.group(2) and not re.match(r"(?:MARKED|NOTIFY|SHOWING|FREIGHT)\b", m.group(2)):
+        bank, city = m.group(1).strip(), m.group(2).strip()
+        rest = cons.upper().split(bank, 1)[1] if bank in cons.upper() else ""
+        if normalize_text(rest) and not contains(rest, city):
+            issues.append(f"consignee '{cons}' names another branch / place - the credit requires 'to order of "
+                          f"{bank.title()}, {city.title()}'")
     if "NOTIFY APPLICANT" in text and raw(lc, "applicant_name") and not same_party(notify.split(",")[0],
                                                                                      raw(lc, "applicant_name")):
         issues.append(f"notify party '{notify}' is not the applicant")
@@ -246,10 +315,14 @@ def bl_consignee(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
 
 
 @vrule("VR-047", "Clean, on board, freight and full set", category=CAT, severity=Sev.CRITICAL, applies_to=[BL],
-       refs=["UCP600 20(a)(i)", "UCP600 20(a)(ii)", "UCP600 20(a)(iv)", "UCP600 27", "ISBP745 A6", "ISBP821 E25"],
-       description="Carrier named; clean (no clause declaring defective goods or packaging - the word 'clean' is not "
-                   "needed); on board; freight marked as required by the trade term/credit; full set of originals "
-                   "issued as stated; the signatory's capacity (carrier, master or named agent) shown - whether it "
+       refs=["UCP600 20(a)(i)", "UCP600 20(a)(ii)", "UCP600 20(a)(iv)", "UCP600 22", "UCP600 27", "ISBP745 A6",
+             "ISBP821 E25"],
+       description="Carrier named (not needed on a charter party B/L the credit accepts, UCP 600 22); clean (no "
+                   "clause declaring defective goods or packaging - the word 'clean' is not needed); on board, and "
+                   "not shipped on deck (UCP 600 26(a)); "
+                   "freight marked as the credit requires (prepaid, collect or 'payable as per charter party') or as "
+                   "the trade term implies; full set of originals issued as stated; the signatory's capacity "
+                   "(carrier, master, owner, charterer or named agent) shown - whether it "
                    "is actually signed is VR-006. A copy B/L asked for by the credit is not examined under these "
                    "original-document rules.")
 def bl_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
@@ -259,28 +332,49 @@ def bl_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                            "examined against the credit's own terms and for conflicting data (ISBP 745 A6).")
         return
     up = (d.text or "").upper()
+    lc_up = lc_text(ctx).upper()
     issues, good = [], []
-    if raw(d, "carrier_name") or re.search(r"\bCARRIER\b", up):
+    charter = (re.search(r"CHARTER[- ]?PARTY", (raw(d, "title") or "") + " " + up)
+               and re.search(r"CHARTER[- ]?PARTY (?:BILLS? OF LADING|B/LS?)", lc_up))
+    if charter:  # UCP 600 22: signed by the master, owner, charterer or their agent; no carrier need be named
+        good.append("charter party B/L accepted by the credit (UCP 600 22: no carrier name needed)")
+    elif raw(d, "carrier_name") or re.search(r"\bCARRIER\b", up):
         good.append(f"carrier {raw(d, 'carrier_name') or 'named'}")
     else:
         issues.append("carrier not named")
-    if re.search(r"\b(DAMAGED|TORN|STAINED|WET|BROKEN|LEAKING|INSUFFICIENT PACKING)\b", up):
-        issues.append("clause declaring a defective condition (not clean)")
+    if foul := foul_clause(raw(d, "clauses"), d.text):
+        issues.append(f"clause declaring a defective condition of the goods or packaging: '{foul}' (not clean)")
     else:
         good.append("clean")
+    flat = re.sub(r"\s+", " ", up)
+    if on_deck := re.search(r"(?<!MAY BE )\b(?:SHIPPED|LOADED|STOWED) ON DECK\b|\bON DECK AT SHIPPER'?S'? RISK\b",
+                            flat):
+        issues.append(f"'{on_deck.group(0).lower()}' - goods loaded on deck are not acceptable (UCP 600 26(a))")
     if val(d, "on_board_date") or "SHIPPED ON BOARD" in up or "ON BOARD" in up:
         good.append("on board")
     else:
         issues.append("no on-board notation")
     term = (raw(ctx.lc_doc, "incoterm") or "").upper()
     freight = (raw(d, "freight") or "").upper() or up
-    if term.startswith(("CIF", "CFR", "CPT", "CIP")) or "FREIGHT PREPAID" in lc_text(ctx).upper():
+    marked = re.search(r"FREIGHT (PREPAID|COLLECT|PAYABLE AS PER CHARTER[- ]?PARTY)", lc_up)
+    if marked and "CHARTER" in marked.group(1):
+        if re.search(r"AS PER CHARTER[- ]?PARTY", freight):
+            good.append("freight payable as per charter party")
+        else:
+            issues.append(f"freight marked '{(raw(d, 'freight') or 'not shown').lower()}', credit requires "
+                          "'freight payable as per charter party'")
+    elif marked and marked.group(1) == "COLLECT":
+        if "COLLECT" in freight:
+            good.append("freight collect")
+        else:
+            issues.append("freight not marked collect")
+    elif term.startswith(("CIF", "CFR", "CPT", "CIP")) or marked:
         if "PREPAID" in freight:
             good.append("freight prepaid")
         else:
             issues.append("freight not marked prepaid")
     n = val(d, "originals_issued")
-    m = re.search(r"(\d)\s*/\s*(\d)\s*ORIGINAL", lc_text(ctx).upper()) or re.search(r"FULL SET", lc_text(ctx).upper())
+    m = re.search(r"(\d)\s*/\s*(\d)\s*ORIGINAL", lc_up) or re.search(r"FULL SET", lc_up)
     if n is not None:
         if m and m.lastindex and int(m.group(2)) != n:
             issues.append(f"{n} originals issued, credit calls for {m.group(2)}")
@@ -288,8 +382,9 @@ def bl_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
             good.append(f"{n} original(s)")
     elif m:
         issues.append("number of originals issued not shown")
-    if re.search(r"\bAS (THE )?(CARRIER|MASTER)|AGENT (FOR|ON BEHALF OF)", up) or raw(d, "signatory_capacity"):
-        good.append("signing capacity shown (carrier / master / agent)")
+    if re.search(r"\bAS (THE )?(CARRIER|MASTER|OWNER|CHARTERER)|AGENT (FOR|ON BEHALF OF)", up) \
+            or raw(d, "signatory_capacity"):
+        good.append("signing capacity shown (carrier / master / owner / charterer / agent)")
     else:
         issues.append("signatory capacity (carrier/master/agent) not shown")
     if issues:
@@ -380,11 +475,17 @@ def ins_amount(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     inv, lc = ctx.first(INV), ctx.lc_doc
     term = (raw(inv, "incoterm") or raw(lc, "incoterm") or "").upper()
     drawn = val(ctx.first(DocType.DRAFT_BILL_OF_EXCHANGE), "amount")
-    if val(inv, "total_amount") is not None and term.startswith(("CIF", "CIP")):
-        base = val(inv, "total_amount")  # the CIF/CIP value
+    total = val(inv, "total_amount")
+    if total is not None and term.startswith(("CIF", "CIP")):
+        base, basis = total, f"the {term[:3]} value on the invoice"
     else:  # UCP 600 28(f)(ii): greater of the amount requested for honour and the gross invoice value
-        candidates = [v for v in (val(inv, "total_amount"), drawn) if v is not None]
+        candidates = [v for v in (total, drawn) if v is not None]
         base = max(candidates) if candidates else (val(lc, "amount") if lc else None)
+        why = f"the invoice is on {term or 'no'} terms" if inv is not None else "there is no invoice"
+        def fig(v: Decimal | None) -> str:
+            return f"{v:,.2f}" if v is not None else "(none)"
+        basis = (f"UCP 600 28(f)(ii) as {why}: the greater of the draft {fig(drawn)} and the invoice {fig(total)}"
+                 if candidates else "the credit amount")
     amt, cur = val(d, "insured_amount"), val(d, "currency")
     want_cur = val(lc, "currency") if lc else val(inv, "currency")
     if amt is None or base is None:
@@ -398,10 +499,16 @@ def ins_amount(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     if cur and want_cur and cur != want_cur:
         yield fail(ins_amount, f"Insurance in {cur}, credit in {want_cur}.", ev(d, "currency"))
     elif amt < need:
-        yield fail(ins_amount, f"Insured {amt:,.2f} is below {pct}% of {base:,.2f} = {need:,.2f}.",
+        stated = re.search(r"\bCI[FP] VALUE\W{0,3}(?:[A-Z]{3}\s*)?([\d,]+(?:\.\d{2})?)", (d.text or "").upper())
+        also = ""
+        if stated and (sv := Decimal(stated.group(1).replace(",", ""))) != base:
+            sneed = (sv * Decimal(pct) / Decimal(100)).quantize(Decimal("0.01"))
+            also = (f" The document's own CIF value, {sv:,.2f}, would need {sneed:,.2f}"
+                    + (" - also not met." if amt < sneed else " - met, but that value is not the one UCP 600 uses here."))
+        yield fail(ins_amount, f"Insured {amt:,.2f} is below {pct}% of {base:,.2f} = {need:,.2f} ({basis}).{also}",
                    ev(d, "insured_amount"), ev(inv, "total_amount"))
     else:
-        yield ok(ins_amount, f"Insured {cur or ''} {amt:,.2f} >= {pct}% of {base:,.2f} ({need:,.2f}).",
+        yield ok(ins_amount, f"Insured {cur or ''} {amt:,.2f} >= {pct}% of {base:,.2f} ({need:,.2f}; {basis}).",
                  ev(d, "insured_amount"))
 
 
@@ -513,12 +620,18 @@ def co_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         aliases = {"CEPA": r"CEPA|COMPREHENSIVE ECONOMIC PARTNERSHIP", "GSP": r"GSP|GENERALI[SZ]ED SYSTEM",
                    "FORM A": r"FORM\s+A\b"}
         rx = aliases.get(re.sub(r"\s+", " ", f), re.escape(f))
-        (good if re.search(rx, (d.text or "").upper()) else issues).append(f"{f.title()} form")
+        if re.search(rx, (d.text or "").upper()):
+            good.append(f"{f} certificate as the credit requires")
+        else:
+            issues.append(f"not the {f} certificate the credit requires (no {f} reference on the document)")
     # relates to the invoiced goods (L1)
     inv = ctx.first(INV)
     ref, inv_no = raw(d, "invoice_reference"), raw(inv, "document_number")
     if ref and inv_no:
-        (good if norm_ref(inv_no) in norm_ref(ref) else issues).append(f"invoice {ref}")
+        if norm_ref(inv_no) in norm_ref(ref):
+            good.append(f"relates to invoice {ref}")
+        else:
+            issues.append(f"quotes invoice {ref}, but the invoice presented is {inv_no}")
     evid = (ev(d, "country_of_origin"), ev(d, "issuer_name"))
     if issues:
         yield fail(co_terms, sentence("; ".join(issues)) + ".", *evid)
@@ -528,28 +641,65 @@ def co_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         yield manual(co_terms, sentence(c) + ".", ev(d, "issuer_name"))
 
 
+_INDEPENDENT = re.compile(r"INDEPENDENT|THIRD[- ]PARTY|SURVEYOR|INSPECTION (?:AGENCY|COMPANY|FIRM)|SGS|"
+                          r"BUREAU VERITAS|INTERTEK|COTECNA|LLOYD'?S", re.I)
+_OWN_ISSUER = re.compile(r"ISSUED BY (?:THE )?(?:MANUFACTURER|PRODUCER|MILL|BENEFICIARY|SELLER|SUPPLIER|EXPORTER|SHIPPER)",
+                         re.I)
+
+
 @vrule("VR-054", "Inspection independent, before shipment, conforming", category=CAT, severity=Sev.MAJOR,
        applies_to=[DocType.INSPECTION_CERTIFICATE], refs=["UCP600 14(f)", "ISBP821 Q"],
-       description="Issued by an independent agency (not the beneficiary) and stating that the goods conform. "
-                   "Timing against shipment is checked by VR-071.")
+       description="Issued by the party the credit names: an independent agency when the credit asks for one (then "
+                   "never the beneficiary); the beneficiary may issue it when the credit names the manufacturer / "
+                   "beneficiary or names no issuer. The certificate must state that the goods conform. Timing against "
+                   "shipment is checked by VR-071.")
 def inspection(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     issues, good = [], []
     issuer = raw(d, "issuer_name") or ""
     lc = ctx.lc_doc
     ben = raw(lc, "beneficiary_name") if lc else raw(ctx.first(INV), "seller_name")
+    item = required_for(ctx, DocType.INSPECTION_CERTIFICATE, d)
+    wording = item.text if item else ""
+    independent = bool(_INDEPENDENT.search(wording)) and not _OWN_ISSUER.search(wording)
     if issuer and ben and same_party(issuer, ben):
-        issues.append("issued by the beneficiary itself (not independent)")
+        if independent:
+            issues.append("issued by the beneficiary itself, but the credit asks for an independent issuer")
+        else:
+            good.append(f"issued by {issuer} (the beneficiary"
+                        + (", as the credit's issuer)" if _OWN_ISSUER.search(wording) else "; the credit names no "
+                           "independent issuer)"))
     elif issuer:
         good.append(f"issued by {issuer}")
     concl = (raw(d, "conclusion") or d.text or "").upper()
     if re.search(r"NOT CONFORM|DOES NOT CONFORM|REJECT|DEFECT(S|IVE) FOUND|FAILED", concl):
         issues.append("result is not conforming")
-    elif re.search(r"CONFORM|SATISFACTORY|PASSED|IN ACCORDANCE", concl):
+    elif re.search(r"CONFORM|SATISFACTORY|PASSED|IN ACCORDANCE|COMPL(Y|IES|IANT)", concl):
         good.append("goods conform")
     if issues:
         yield fail(inspection, sentence("; ".join(issues)) + ".", ev(d, "issuer_name"), ev(d, "issue_date"))
     else:
         yield ok(inspection, sentence(", ".join(good)) + "." if good else "No issues found.", ev(d, "conclusion"))
+
+
+_FOUL = re.compile(
+    r"\b(?:DAMAGED|DAMAGE|TORN|STAINED|WET|BROKEN|LEAK(?:ING|Y|S)?|STOVE(?: IN)?|CRUSHED|DENTED|HOLED|PUNCTURED|"
+    r"BURST|RUST(?:Y|ED)|CHAFED|SOILED|CONTAMINATED|SLACK|PILFER(?:ED|AGE)|EXPOSED|UNPROTECTED|"
+    r"(?:INSUFFICIENT(?:LY)?|INADEQUATE(?:LY)?|IMPROPER(?:LY)?) PACK\w*|SECOND[- ]?HAND (?:CASES|PACKING|BAGS|DRUMS)|"
+    r"OLD (?:AND|&) USED)\b")
+_NOT_A_CLAUSE = re.compile(r"LIABL|RESPONSIB|CONDITIONS OF CARRIAGE|UNLESS OTHERWISE|HAGUE|CLAIMS? FOR|"
+                           r"\b(?:NO|NOT|WITHOUT|FREE FROM)\s+(?:VISIBLE\s+|APPARENT\s+)?(?:\w+\s+)?DAMAGE")
+
+
+def foul_clause(clauses: str | None, text: str | None) -> str | None:
+    """The first clause or remark declaring a defective condition of the goods or packaging (UCP 600 27).
+
+    Printed carriage terms (liability, 'unless otherwise stated') and negations ('no visible damage') are not
+    clauses."""
+    for line in ((clauses or "") + "\n" + (text or "")).upper().splitlines():
+        line = " ".join(line.split())
+        if line and _FOUL.search(line) and not _NOT_A_CLAUSE.search(line):
+            return line[:160]
+    return None
 
 
 _TENOR_BASIS = (("B/L date", r"BILL OF LADING|\bB/?L\b|ON BOARD"), ("air waybill date", r"AIR ?WAYBILL|\bAWB\b"),
@@ -592,18 +742,21 @@ def _drawee_name(ctx: PackContext, req: str) -> str | None:
                    "under the credit.")
 def draft_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     inv, lc = ctx.first(INV), ctx.lc_doc
-    issues, good = [], []
+    issues: list[tuple[str, str]] = []  # (problem, field of the draft it concerns)
+    good: list[str] = []
     amt, total = val(d, "amount"), val(inv, "total_amount")
     ccy, lc_ccy = (raw(d, "currency") or "").upper(), (raw(lc, "currency") or "").upper()
     if ccy and lc_ccy and ccy != lc_ccy:
-        issues.append(f"currency {ccy}, credit is in {lc_ccy}")
+        issues.append((f"Currency {ccy}; the credit is in {lc_ccy}.", "currency"))
     if amt is not None and total is not None:
-        (issues if amt != total else good).append(f"amount {amt:,.2f} vs invoice {total:,.2f}"
-                                                  if amt != total else f"amount = invoice {amt:,.2f}")
+        if amt != total:
+            issues.append((f"Amount {amt:,.2f} differs from the invoice total {total:,.2f}.", "amount"))
+        else:
+            good.append(f"amount = invoice {amt:,.2f}")
     elif amt is not None and (lc_amt := val(lc, "amount")) is not None:
         cap = Decimal(lc_amt) * (1 + tolerance_pct(ctx) / 100)
         if amt > cap:
-            issues.append(f"amount {amt:,.2f} exceeds the credit amount ({cap:,.2f} with tolerance)")
+            issues.append((f"Amount {amt:,.2f} exceeds the credit amount ({cap:,.2f} with tolerance).", "amount"))
         else:
             good.append(f"amount {amt:,.2f} within the credit amount")
     req = lc_text(ctx).upper()
@@ -614,28 +767,35 @@ def draft_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         if _tenor(raw(d, "tenor")) == want:
             good.append(f"tenor {_tenor_label(want)}")
         else:
-            issues.append(f"tenor '{raw(d, 'tenor') or 'not shown'}', credit: {_tenor_label(want)}")
+            issues.append((f"Tenor '{raw(d, 'tenor') or 'not shown'}'; the credit calls for drafts "
+                           f"{_tenor_label(want)}.", "tenor"))
     drawee = raw(lc, "drawee") if lc else None  # MT700 42a
     bank = _drawee_name(ctx, req)
     drawn_on = raw(d, "drawee") or ""
     first_line = drawn_on.split("\n")[0].split(",")[0]
     applicant = raw(lc, "applicant_name") if lc else None
+    name = bank.split(",")[0].strip() if bank else None  # "GULF MERIDIAN BANK PJSC, DUBAI" -> without its city
     if drawn_on and applicant and same_party(first_line, applicant):
-        issues.append("drawn on the applicant (not allowed, UCP 600 6(c))")
-    elif bank:
-        name = bank.split(",")[0].strip()  # "GULF MERIDIAN BANK PJSC, DUBAI" -> the bank, without its city
-        ok_ = same_party(first_line, name) or contains(drawn_on, name)
-        (good if ok_ else issues).append(f"drawn on {name}" if ok_ else f"drawn on '{drawn_on}', credit: {name}")
+        issues.append((f"Drawn on the applicant, {first_line.strip()}: a credit must not be available by drafts drawn "
+                       "on the applicant (UCP 600 6(c))" + (f"; the credit requires {name}." if name else "."),
+                       "drawee"))
+    elif name:
+        if same_party(first_line, name) or contains(drawn_on, name):
+            good.append(f"drawn on {name}")
+        else:
+            issues.append((f"Drawn on '{first_line.strip() or 'nobody shown'}'; the credit requires drafts drawn on "
+                           f"{name}.", "drawee"))
     elif drawee and is_bic(drawee):
         yield manual(draft_terms, f"The credit names the drawee by BIC {drawee}: confirm the draft is drawn on "
                                   "that bank.", ev(d, "drawee"))
     if ctx.lc_number and norm_ref(ctx.lc_number) not in norm_ref(d.text):
-        issues.append("not marked as drawn under the credit")
+        issues.append(("Not marked as drawn under the credit (the credit number is not on the draft).",
+                       "lc_number_reference"))
     elif ctx.lc_number:
         good.append("marked as drawn under the credit")
-    if issues:
-        yield fail(draft_terms, "Draft: " + "; ".join(issues) + ".", ev(d, "amount"), ev(d, "drawee"))
-    elif good:
+    for problem, field in issues:
+        yield fail(draft_terms, problem, ev(d, field))
+    if not issues and good:
         yield ok(draft_terms, "Draft " + ", ".join(good) + ".", ev(d, "amount"), ev(d, "drawee"), ev(d, "tenor"))
-    else:
+    elif not issues:
         yield na(draft_terms, NO_LC if lc is None else "Nothing on the draft could be compared with the credit.")

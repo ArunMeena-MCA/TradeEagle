@@ -50,10 +50,12 @@ from te_rules.verification.rules.credit import (
     looks_copy,
     origin_in_text,
     partial_shipments_prohibited,
+    presented_for,
     quantity_tolerance,
     required_docs,
     required_for,
     same_country,
+    subject,
 )
 
 CAT_PRES = "Presentation"
@@ -88,8 +90,7 @@ def all_presented(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         yield manual(all_presented, "The credit's list of required documents could not be read: check the "
                                     "presentation against field 46A by hand.", ev(d, "documents_required"))
         return
-    have = {x.doc_type for x in ctx.docs}
-    missing = [r for r in items if r.doc_type is not None and r.doc_type not in have]
+    missing = [r for r in items if r.doc_type is not None and not presented_for(ctx, r)]
     unknown = [r for r in items if r.doc_type is None]
     wanted = {r.doc_type for r in items}
     extra = [x for x in shipment_docs if x.doc_type not in wanted]
@@ -105,8 +106,10 @@ def all_presented(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         names = ", ".join(sorted({LABEL.get(x.doc_type, x.doc_type.value) for x in extra}))
         yield warn(all_presented, f"Not asked for by the credit: {names}. These are disregarded and may be returned "
                                   "to the presenter (UCP 600 14(g)).", severity=Sev.INFO)
-    counts = [f"{LABEL.get(r.doc_type, 'item ' + str(r.no)) if r.doc_type else 'item ' + str(r.no)}: {r.counts}"
-              for r in items if r.doc_type in have]
+    counts = [f"{LABEL.get(r.doc_type, 'item ' + str(r.no)) if r.doc_type else 'item ' + str(r.no)}"
+              + (f" ({subject(r.text).lower()})" if sum(x.doc_type == r.doc_type for x in items) > 1 and subject(r.text)
+                 else "") + f": {r.counts}"
+              for r in items if r.doc_type is not None and presented_for(ctx, r)]
     if counts:
         yield manual(all_presented, "Confirm the number of originals and copies presented - " + "; ".join(counts)
                      + ".")
@@ -118,7 +121,7 @@ def all_presented(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                    "for copies. A copy transport document that the credit asks for is examined against the credit's "
                    "terms and for conflicting data, not under the original-document rules of UCP 600 Arts. 19-25.")
 def original_or_copy(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
-    item = required_for(ctx, d.doc_type)
+    item = required_for(ctx, d.doc_type, d)
     if not looks_copy(d):
         yield ok(original_or_copy, "No copy marking found; presented as an original.")
         return
@@ -226,7 +229,7 @@ def invoice_title(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                    "quantity stated in packing units or individual items has no tolerance. There is no blanket 5%.")
 def qty_tolerance(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     q = credit_quantity(ctx)
-    got = invoice_quantity(d)
+    got = invoice_quantity(d, q.unit if q else None)
     if ctx.lc_doc is None:
         yield na(qty_tolerance, NO_LC)
         return
@@ -271,7 +274,8 @@ def partials(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                            "31(a)).", ev(lc, "partial_shipments"))
         return
     issues = []
-    q, got = credit_quantity(ctx), invoice_quantity(d)
+    q = credit_quantity(ctx)
+    got = invoice_quantity(d, q.unit if q else None)
     if q is not None and got is not None:
         pct, _ = quantity_tolerance(ctx, q)
         if got < q.qty * (Decimal(100) - pct) / Decimal(100):
@@ -333,7 +337,8 @@ def awb_terms(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
        refs=["UCP600 28(a)", "UCP600 28(b)", "UCP600 28(c)", "UCP600 28(f)(iii)"],
        description="Issued and signed by an insurance company, underwriter or their agent; cover notes are not "
                    "accepted; if issued in more than one original, all must be presented; cover at least from the "
-                   "place of shipment to the place of discharge stated in the credit.")
+                   "place of shipment to the place of discharge stated in the credit (from the place of taking in "
+                   "charge to the final destination when the credit names them in 44A / 44B).")
 def ins_form(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     up = (d.text or "").upper()
     lc = ctx.lc_doc
@@ -347,12 +352,17 @@ def ins_form(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         yield manual(ins_form, "Confirm the document is issued and signed by an insurance company, underwriter or "
                                "their agent / proxy (UCP 600 28(a)).", ev(d, "issuer_name"))
     if lc is not None:
-        for f, lf in (("voyage_from", "port_of_loading"), ("voyage_to", "port_of_discharge")):
-            if raw(d, f) and raw(lc, lf):
-                if same_place(raw(lc, lf), raw(d, f)) or contains(raw(d, f), raw(lc, lf)):
+        # 28(f)(iii): from the place of taking in charge or shipment to the place of discharge or final destination
+        # stated in the credit: 44A / 44B when the credit names them (the inland legs must be covered), else 44E / 44F
+        for f, inland, port in (("voyage_from", "place_of_receipt", "port_of_loading"),
+                                ("voyage_to", "place_of_delivery", "port_of_discharge")):
+            want = raw(lc, inland) or raw(lc, port)
+            if raw(d, f) and want:
+                if same_place(want, raw(d, f)) or contains(raw(d, f), want):
                     good.append(f"cover {f.split('_')[1]} {raw(d, f)}")
                 else:
-                    issues.append(f"cover {f.split('_')[1]} '{raw(d, f)}', credit route '{raw(lc, lf)}'")
+                    tag = (" (field 44A)" if f == "voyage_from" else " (field 44B)") if raw(lc, inland) else ""
+                    issues.append(f"cover {f.split('_')[1]} '{raw(d, f)}', credit route '{want}'{tag}")
     n = val(d, "originals_issued")
     if n and n > 1:
         yield manual(ins_form, f"Issued in {n} originals: confirm all {n} are presented (UCP 600 28(b)).",
@@ -364,7 +374,9 @@ def ins_form(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
 
 
 # ---------------------------------------------------------------- certificates (ISBP 745 A12, L5-L7)
-_DATED_BEFORE = re.compile(r"DATED (?:ON OR )?(?:BEFORE|PRIOR TO|NOT LATER THAN) (?:THE )?(?:DATE OF )?SHIPMENT")
+_DATED_BEFORE = re.compile(r"DATED (?:ON OR )?(?:BEFORE|PRIOR TO|NOT LATER THAN|NO LATER THAN|LATEST ON) (?:THE )?"
+                           r"(?:DATE OF (?:THE )?)?(?:SHIPMENT|LOADING|BILLS? OF LADING|B/L|TRANSPORT DOCUMENT|"
+                           r"AIR ?WAYBILL|AWB|ON[- ]BOARD)")
 _EVENT_BEFORE = re.compile(r"(?:BEFORE|PRIOR TO) (?:THE )?(?:DATE OF )?(?:SHIPMENT|LOADING)|PRE-?SHIPMENT")
 _EVENT_EVIDENCE = re.compile(r"PRE-?SHIPMENT|(?:BEFORE|PRIOR TO) (?:THE )?(?:SHIPMENT|LOADING)|AT THE TIME OF "
                              r"(?:SHIPMENT|LOADING)|DURING LOADING")
@@ -379,7 +391,7 @@ _EVENT_EVIDENCE = re.compile(r"PRE-?SHIPMENT|(?:BEFORE|PRIOR TO) (?:THE )?(?:SHI
                    "took place on or before the shipment date; if the credit says 'dated before shipment', its date "
                    "must be.")
 def pre_shipment(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
-    item = required_for(ctx, d.doc_type)
+    item = required_for(ctx, d.doc_type, d)
     if item is None:
         yield na(pre_shipment, "The credit does not list this certificate.")
         return
@@ -396,7 +408,7 @@ def pre_shipment(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
     if issued <= shipped:
         yield ok(pre_shipment, f"Dated {issued:%d-%b-%Y}, on or before shipment {shipped:%d-%b-%Y}.", *evid)
     elif dated:
-        yield fail(pre_shipment, f"The credit requires it dated before shipment; dated {issued:%d-%b-%Y}, after "
+        yield fail(pre_shipment, f"The credit requires it dated no later than shipment; dated {issued:%d-%b-%Y}, after "
                                  f"shipment {shipped:%d-%b-%Y}.", *evid)
     elif _EVENT_EVIDENCE.search((raw(d, "title") or "") + "\n" + (d.text or "").upper()):
         yield ok(pre_shipment, f"Issued after shipment ({issued:%d-%b-%Y}) but states the event took place before "

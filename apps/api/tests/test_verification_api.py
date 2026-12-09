@@ -55,7 +55,7 @@ async def test_upload_pack_and_inspect(client):
     assert r.status_code == 200 and r.json()["review"]["decision"] == "verified"
 
     rules = (await client.get(f"{API}/verification/rules", headers=h)).json()
-    assert len(rules) == 63
+    assert len(rules) == 72
 
     assert (await client.post(f"{API}/verification/packs/{pack_id}/reverify?wait=true", headers=h)
             ).json() == {"status": "done"}

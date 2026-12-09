@@ -21,7 +21,7 @@ from typing import Any
 from te_domain.common import Evidenced
 from te_domain.documents import BaseDoc, DocType, LcApplication
 
-RULEBOOK_VERSION = "2026.12-v2"
+RULEBOOK_VERSION = "2026.12-v3"
 
 
 class Outcome(StrEnum):

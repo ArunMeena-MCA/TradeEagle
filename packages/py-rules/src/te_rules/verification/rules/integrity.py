@@ -38,8 +38,9 @@ REQUIRED_FIELDS: dict[DocType, list[str]] = {
 
 # A "non-negotiable copy" is not listed here: a copy is acceptable when the credit asks for one (ISBP 745 A6) and is
 # judged against the credit's original/copy requirement by VR-057.
-_SPECIMEN = re.compile(r"\b(SPECIMEN|SAMPLE DOCUMENT|FOR TRAINING|NOT A VALID|VOID|CANCELL?ED|"
-                       r"DRAFT (BILL OF LADING|B/?L|COPY)|PRO[- ]?FORMA ONLY)\b", re.I)
+_SPECIMEN = re.compile(r"\b(SPECIMEN|SAMPLE (?:DOCUMENT|ONLY|COPY|FORM)|SAMPLE\W+NOT VALID|FOR TRAINING|"
+                       r"NOT (?:A )?VALID (?:DOCUMENT|FOR (?:PRESENTATION|NEGOTIATION|USE))|NOT A VALID|VOID|"
+                       r"CANCELL?ED|DRAFT (BILL OF LADING|B/?L|COPY)|PRO[- ]?FORMA ONLY)\b", re.I)
 
 # Must always be signed: transport (UCP 600 19-25), insurance (28(a)), drafts, and any certificate, declaration or
 # statement (ISBP 745 A3-A5). Invoices (UCP 600 18(a)(iv)), packing and weight lists only when the credit says so.
@@ -140,7 +141,7 @@ def signed(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         yield ok(signed, f"Signature / authentication present: {evidence}.", ev(d, "signatory_name"), ev(d, "signed"))
         yield manual(signed, "Compare the signature/stamp with the specimen on file or confirm with the issuer.")
         return
-    item = required_for(ctx, d.doc_type)
+    item = required_for(ctx, d.doc_type, d)
     if d.doc_type in _SIGNATURE_IF_REQUIRED and not (item and item.signed):
         yield na(signed, "Not signed, and the credit does not ask for a signed document, so no signature is needed "
                          "(UCP 600 18(a)(iv)).")

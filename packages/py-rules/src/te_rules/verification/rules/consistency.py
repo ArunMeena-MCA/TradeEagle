@@ -32,6 +32,7 @@ from te_rules.verification.rules.common import (
     peers,
     same_party,
 )
+from te_rules.verification.rules.content import containers
 
 CAT = "Consistency across documents"
 
@@ -44,7 +45,9 @@ _NUMERIC = {"gross_weight": "gross weight", "net_weight": "net weight", "number_
        description="Gross/net weight, number of packages, total quantity and measurement must be the same on every "
                    "document that shows them.")
 def numbers_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
-    compared, conflicts = [], []
+    """When most documents agree on a figure and one does not, only that one is discrepant: the documents that agree
+    pass, naming the one that differs."""
+    compared, conflicts, outliers = [], [], []
     for f, label in _NUMERIC.items():
         mine = val(d, f)
         if mine is None:
@@ -53,14 +56,27 @@ def numbers_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
         if not others:
             continue
         compared.append(label)
-        for o, v in others:
-            if abs(Decimal(v) - Decimal(mine)) > Decimal("0.5"):
-                conflicts.append((label, mine, o, v, f))
-                break
+        differ = [(o, v) for o, v in others if abs(Decimal(v) - Decimal(mine)) > Decimal("0.5")]
+        if not differ:
+            continue
+        agree = len(others) - len(differ)
+        # my value is the majority if every differing value is held by fewer documents than mine (me included)
+        groups: dict[Decimal, int] = {}
+        for _, v in differ:
+            key = next((k for k in groups if abs(k - Decimal(v)) <= Decimal("0.5")), Decimal(v))
+            groups[key] = groups.get(key, 0) + 1
+        if agree + 1 > max(groups.values()):
+            outliers.append(f"{label} {mine:,} (as on {agree + 1} documents) - "
+                            + ", ".join(f"{o.filename} shows {v:,}" for o, v in differ) + ", reported there")
+        else:
+            o, v = differ[0]
+            conflicts.append((label, mine, o, v, f))
     if conflicts:
         label, mine, o, v, f = conflicts[0]
         yield fail(numbers_agree, "; ".join(f"{lbl} {m:,} here vs {vv:,} on {oo.filename}"
                                             for lbl, m, oo, vv, _ in conflicts) + ".", ev(d, f), ev(o, f))
+    elif outliers:
+        yield ok(numbers_agree, "Agrees with the other documents: " + "; ".join(outliers) + ".")
     elif compared:
         yield ok(numbers_agree, "Same " + ", ".join(compared) + " as the other documents.")
     else:
@@ -111,8 +127,15 @@ def ids_agree(ctx: PackContext, d: VDoc) -> Iterator[VResult]:
                     bad.append((f"container '{mine}' vs '{theirs}' on {o.filename}", "container_number", o,
                                 "container_number"))
                 break
-    vessel = raw(d, "vessel_name")
     bl = next((o for o in peers(ctx, d) if o.doc_type == DocType.BILL_OF_LADING), None)
+    on_bl, here = (containers(bl.text) if bl is not None else []), containers(d.text)
+    if on_bl and here:
+        checked.append("container list")
+        extra = [c for c in here if c not in on_bl]
+        if extra:
+            bad.append((f"container(s) {', '.join(extra[:5])} not on the bill of lading {bl.filename}",
+                        "container_number", bl, "container_numbers"))
+    vessel = raw(d, "vessel_name")
     if vessel and bl and raw(bl, "vessel_name"):
         checked.append("vessel")
         a, b = norm_ref(vessel.split("/")[0]), norm_ref(raw(bl, "vessel_name").split("/")[0])

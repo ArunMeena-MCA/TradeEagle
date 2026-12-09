@@ -29,8 +29,10 @@ TITLE_PATTERNS: list[tuple[DocType, re.Pattern[str]]] = [
                                             r"CARGO POLICY)\b", re.I)),
     (DocType.CERTIFICATE_OF_ORIGIN, re.compile(r"\bCERTIFICATE OF ORIGIN\b", re.I)),
     (DocType.INSPECTION_CERTIFICATE, re.compile(r"INSPECTION CERTIFICATE\b|^(QUALITY|ANALYSIS) CERTIFICATE\b|"
-                                                r"^CERTIFICATE OF (INSPECTION|ANALYSIS|QUALITY)\b", re.I)),
-    (DocType.PACKING_LIST, re.compile(r"^PACKING LIST\b", re.I)),
+                                                r"^CERTIFICATE OF (INSPECTION|ANALYSIS|QUALITY)\b|"
+                                                r"^(MILL |MATERIAL )?TEST CERTIFICATE\b|"
+                                                r"^(FUMIGATION|PHYTOSANITARY) CERTIFICATE\b", re.I)),
+    (DocType.PACKING_LIST, re.compile(r"^PACKING (AND WEIGHTS? )?LIST\b", re.I)),
     (DocType.WEIGHT_LIST, re.compile(r"^WEIGHT (LIST|CERTIFICATE|NOTE)\b", re.I)),
     (DocType.BENEFICIARY_CERTIFICATE, re.compile(r"^BENEFICIARY'?S? CERTIFICATE\b", re.I)),
     (DocType.COMMERCIAL_INVOICE, re.compile(r"^(COMMERCIAL |TAX |EXPORT )?INVOICE\b", re.I)),

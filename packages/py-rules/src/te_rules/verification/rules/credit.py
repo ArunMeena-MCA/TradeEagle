@@ -3,9 +3,10 @@ tolerances, partial shipments, presentation date and banking days. Pure helpers,
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from te_domain.documents import DocType
 from te_domain.normalize import normalize_text
@@ -17,15 +18,18 @@ from te_rules.verification.rules.common import SHIPMENT, lc_text
 # For each item the earliest match wins: "draft ... for 100 percent of invoice value" is a draft, not an invoice.
 _DOC_PATTERNS: list[tuple[DocType, str]] = [
     (DocType.COMMERCIAL_INVOICE, r"COMMERCIAL INVOICES?|\bINVOICES?\b"),
-    (DocType.BILL_OF_LADING, r"BILLS? OF LADING|\bB/LS?\b"),
+    (DocType.BILL_OF_LADING, r"BILLS? OF LADING|\bB/LS?\b|(?:MULTIMODAL|COMBINED) TRANSPORT DOCUMENTS?"),
     (DocType.AIR_WAYBILL, r"AIR ?WAY ?BILLS?|AIR CONSIGNMENT NOTE|\bAWB\b"),
     (DocType.INSURANCE_DOCUMENT, r"INSURANCE"),
     (DocType.CERTIFICATE_OF_ORIGIN, r"CERTIFICATES? OF ORIGIN|ORIGIN CERTIFICATE"),
-    (DocType.PACKING_LIST, r"PACKING (?:LIST|NOTE|SLIP)"),
-    (DocType.WEIGHT_LIST, r"WEIGHT (?:LIST|NOTE|CERTIFICATE)"),
+    (DocType.PACKING_LIST, r"PACKING (?:AND WEIGHTS? )?(?:LIST|NOTE|SLIP)"),
+    (DocType.WEIGHT_LIST, r"WEIGHT (?:LIST|NOTE|CERTIFICATE)|CERTIFICATES? OF WEIGHT"),
     (DocType.INSPECTION_CERTIFICATE, r"INSPECTION|CERTIFICATE OF (?:QUALITY|ANALYSIS)|QUALITY CERTIFICATE|"
-                                     r"SURVEY REPORT"),
-    (DocType.BENEFICIARY_CERTIFICATE, r"BENEFICIARY'?S? (?:CERTIFICATE|DECLARATION|STATEMENT)"),
+                                     r"SURVEY REPORT|MILL TEST|TEST CERTIFICATE|TEST REPORT|CERTIFICATE OF CONFORMITY|"
+                                     r"FUMIGATION|PHYTOSANITARY|(?:HEALTH|SANITARY|VETERINARY|HALAL|RADIATION) "
+                                     r"CERTIFICATE"),
+    (DocType.BENEFICIARY_CERTIFICATE, r"BENEFICIARY'?S? (?:CERTIFICATE|DECLARATION|STATEMENT)|"
+                                      r"WARRANTY CERTIFICATE|CERTIFICATE OF WARRANTY"),
     (DocType.DRAFT_BILL_OF_EXCHANGE, r"\bDRAFTS?\b|\bDRAFT\(S\)|BILLS? OF EXCHANGE"),
 ]
 _NUM = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5, "SIX": 6, "DUPLICATE": 2, "TRIPLICATE": 3,
@@ -103,8 +107,8 @@ def required_docs(ctx: PackContext) -> list[RequiredDoc] | None:
         text = re.sub(r"\s+", " ", item).strip().upper()
         if not text:
             continue
-        hits = [(m.start(), t) for t, rx in _DOC_PATTERNS if (m := re.search(rx, text))]
-        r = RequiredDoc(no=no, text=text, doc_type=min(hits, key=lambda h: h[0])[1] if hits else None)
+        hits = sorted((m.start(), m.end(), t) for t, rx in _DOC_PATTERNS if (m := re.search(rx, text)))
+        r = RequiredDoc(no=no, text=text, doc_type=hits[0][2] if hits else None)
         if m := re.search(rf"\b{_W}\s*/\s*{_W}\s+ORIGINALS?", text):
             r.originals, r.full_set = _n(m.group(2)), True
         elif m := re.search(rf"\b{_W}\s+ORIGINALS?", text):
@@ -118,6 +122,10 @@ def required_docs(ctx: PackContext) -> list[RequiredDoc] | None:
                          and bool(re.search(r"\bCOPY\b|\bCOPIES\b|PHOTOCOPY", text)))
         r.signed = bool(re.search(r"\bSIGNED\b", text))
         out.append(r)
+        # 'CERTIFICATE OF QUALITY AND CERTIFICATE OF WEIGHT ...': one item asking for two documents
+        for (_, end, _), (start, _, t2) in pairwise(hits):
+            if t2 != r.doc_type and re.fullmatch(r"\s*(?:AND|&)\s*", text[end:start]):
+                out.append(replace(r, doc_type=t2))
     drafts_at = raw(ctx.lc_doc, "drafts_at")  # MT700 42C: drafts are required even if 46A does not list them
     if drafts_at and out and not any(r.doc_type == DocType.DRAFT_BILL_OF_EXCHANGE for r in out):
         text = f"DRAFT AT {drafts_at} DRAWN ON {raw(ctx.lc_doc, 'drawee') or 'THE DRAWEE'}".upper()
@@ -126,8 +134,63 @@ def required_docs(ctx: PackContext) -> list[RequiredDoc] | None:
     return out or None
 
 
-def required_for(ctx: PackContext, doc_type: DocType) -> RequiredDoc | None:
-    return next((r for r in required_docs(ctx) or [] if r.doc_type == doc_type), None)
+# What a certificate is about: tells apart several items of one document type (e.g. an inspection certificate and a
+# fumigation certificate, both read as inspection certificates).
+_SUBJECTS = ("FUMIGATION", "PHYTOSANITARY", "VETERINARY", "HEALTH", "SANITARY", "HALAL", "RADIATION", "MILL TEST",
+             "ANALYSIS", "WEIGHT", "QUALITY", "QUANTITY", "SURVEY", "INSPECTION")
+
+
+def subject(text: str | None) -> str | None:
+    """The first subject word of a credit item or document title ('WEIGHT AND QUALITY INSPECTION ...' -> 'WEIGHT')."""
+    up = (text or "").upper()
+    hits = [(m.start(), s) for s in _SUBJECTS if (m := re.search(rf"\b{s}\b", up))]
+    return min(hits)[1] if hits else None
+
+
+def doc_head(d: VDoc) -> str:
+    """Title and top of a document: where it says what it is."""
+    return ((raw(d, "title") or "") + "\n" + "\n".join((d.text or "").splitlines()[:12])).upper()
+
+
+def matches_item(item: RequiredDoc, d: VDoc) -> bool:
+    s = subject(item.text)
+    return s is not None and re.search(rf"\b{s}\b", doc_head(d)) is not None
+
+
+# Words that tell certificates apart beyond their first subject ('RADIOACTIVE' in an item, 'RADIATION' in a title).
+_TOPICS = ("FUMIGAT", "PHYTOSANITAR", "VETERINAR", "HEALTH", "SANITAR", "HALAL", "RADI(?:ATION|OACTIV)", "EXPLOSIV",
+           "HAZARD", "MILL TEST", "ANALYS", "WEIGHT", "QUALITY", "QUANTITY", "SURVEY", "PRE-SHIPMENT", "PRESHIPMENT",
+           "FACTORY ACCEPTANCE", "WARRANT", "CONFORMITY")
+
+
+def _best_item(items: list[RequiredDoc], d: VDoc) -> RequiredDoc:
+    """Of several items of one document type, the one whose subject the document's title shows; failing that, the one
+    sharing most topic words with the top of the document."""
+    head = doc_head(d)
+    exact = [r for r in items if matches_item(r, d)]
+    pool = exact or items
+    def score(r: RequiredDoc) -> int:
+        return sum(1 for t in _TOPICS if re.search(rf"\b{t}", r.text) and re.search(rf"\b{t}", head))
+    best = max(pool, key=score)
+    return best if score(best) > 0 or not exact else exact[0]
+
+
+def required_for(ctx: PackContext, doc_type: DocType, d: VDoc | None = None) -> RequiredDoc | None:
+    """The credit's item for this document type. When the credit lists several items of the type (an inspection and a
+    fumigation certificate), the one whose subject the document's title shows."""
+    items = [r for r in required_docs(ctx) or [] if r.doc_type == doc_type]
+    if len(items) > 1 and d is not None:
+        return _best_item(items, d)
+    return items[0] if items else None
+
+
+def presented_for(ctx: PackContext, item: RequiredDoc) -> list[VDoc]:
+    """Documents of the pack that answer this item."""
+    docs = ctx.of(item.doc_type) if item.doc_type else []
+    siblings = [r for r in required_docs(ctx) or [] if r.doc_type == item.doc_type]
+    if len(siblings) > 1:
+        return [x for x in docs if _best_item(siblings, x) == item]
+    return docs
 
 
 _COPY = re.compile(r"\bNON[- ]?NEGOTIABLE\s+COPY\b|\bCOPY\s*[-(]?\s*NOT\s+NEGOTIABLE\b|\bPHOTO\s?COPY\b|"
@@ -238,13 +301,35 @@ def amount_about(ctx: PackContext) -> bool:
     return bool(re.search(_ABOUT + r"\s*(?:[A-Z]{3}\s*)?" + figure, lc_text(ctx).upper()))
 
 
-def invoice_quantity(d: VDoc | None) -> Decimal | None:
+_UNIT_ALIASES = {"METRIC TON": "MT", "TONNE": "MT", "TON": "MT", "PIECE": "PC", "PCS": "PC", "NOS": "PC",
+                 "KILOGRAM": "KG", "KGS": "KG", "MTS": "MT"}
+
+
+def unit_key(unit: str | None) -> str:
+    """'Units' -> 'UNIT', 'METRIC TONS' -> 'MT': compares units written in different ways."""
+    u = re.sub(r"[^A-Z ]", "", (unit or "").upper()).strip()
+    u = _UNIT_ALIASES.get(u, u)
+    if len(u) > 3 and u.endswith("S"):
+        u = u[:-1]
+    return _UNIT_ALIASES.get(u, u)
+
+
+def invoice_quantity(d: VDoc | None, unit: str | None = None) -> Decimal | None:
+    """The invoiced quantity. Given the credit's unit, only lines in that unit count: spares invoiced in sets or a
+    service line in lots are not more 'units' of the goods."""
     if d is None:
         return None
+    items = [li for li in getattr(d.model, "line_items", []) if li.quantity.value is not None]
     q = val(d, "total_quantity")
-    if q is not None:
+    q_unit = raw(d, "quantity_unit")
+    if q is not None and unit and q_unit and unit_key(q_unit) == unit_key(unit):
         return Decimal(q)
-    lines = [li.quantity.value for li in getattr(d.model, "line_items", []) if li.quantity.value is not None]
+    same = [li.quantity.value for li in items if unit and unit_key(li.unit.value) == unit_key(unit)]
+    if same and len(same) < len(items):  # lines in mixed units: a total across them means nothing
+        return sum(same, Decimal(0))
+    if q is not None and not (unit and q_unit and unit_key(q_unit) != unit_key(unit)):
+        return Decimal(q)
+    lines = [li.quantity.value for li in items]
     return sum(lines, Decimal(0)) if lines else None
 
 
@@ -273,6 +358,23 @@ def country(text: str | None) -> str:
 def same_country(a: str | None, b: str | None) -> bool:
     ca, cb = country(a), country(b)
     return not ca or not cb or ca == cb or ca in cb or cb in ca
+
+
+# Countries a port or place commonly ends with ('SOHAR PORT, OMAN'): enough to tell 'any port in the UAE' apart.
+_COUNTRIES = {"UNITED ARAB EMIRATES", "INDIA", "CHINA", "OMAN", "SAUDI ARABIA", "QATAR", "KUWAIT", "BAHRAIN", "IRAN",
+              "IRAQ", "PAKISTAN", "BANGLADESH", "SRI LANKA", "SINGAPORE", "MALAYSIA", "INDONESIA", "THAILAND",
+              "VIETNAM", "JAPAN", "SOUTH KOREA", "KOREA", "TAIWAN", "HONG KONG", "TURKEY", "EGYPT", "JORDAN",
+              "UNITED STATES", "UNITED KINGDOM", "GERMANY", "NETHERLANDS", "BELGIUM", "FRANCE", "ITALY", "SPAIN",
+              "RUSSIA", "SOUTH AFRICA", "KENYA", "TANZANIA", "NIGERIA", "BRAZIL", "AUSTRALIA", "YEMEN", "DJIBOUTI"}
+
+
+def other_country(place: str | None, land: str | None) -> bool:
+    """The place ends with a country name, and it is not 'land' ('SOHAR PORT, OMAN' vs 'THE UAE'). Unknown or
+    unnamed countries are not a conflict."""
+    if not place or not land:
+        return False
+    tail = country(place.split(",")[-1]) if "," in place else ""
+    return tail in _COUNTRIES and not same_country(tail, land)
 
 
 def origin_in_text(text: str | None) -> str | None:

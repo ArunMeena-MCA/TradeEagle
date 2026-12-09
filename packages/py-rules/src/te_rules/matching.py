@@ -14,6 +14,11 @@ def same_party(a: str | None, b: str | None, threshold: float = 0.85) -> bool:
         return True  # nothing to compare -> no conflict (absence is handled by other rules)
     if na == nb or na in nb or nb in na:
         return True
+    # Typo tolerance forgives misspelt words, not a different word: 'X COMMODITIES TRADING' is not 'X COMMODITIES DMCC'
+    ta, tb = na.split(), nb.split()
+    only_a, only_b = [t for t in ta if t not in tb], [t for t in tb if t not in ta]
+    if only_a and only_b and all(max(SequenceMatcher(None, x, y).ratio() for y in only_b) < 0.6 for x in only_a):
+        return False
     return SequenceMatcher(None, na, nb).ratio() >= threshold
 
 
