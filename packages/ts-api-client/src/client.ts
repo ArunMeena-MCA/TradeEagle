@@ -11,9 +11,11 @@ import type {
   Page,
   RulebookEntry,
   VerificationDocDetail,
+  VerificationCountsParams,
   VerificationDocListParams,
   VerificationDocSummary,
   VerificationPack,
+  VerificationPackCounts,
   VerificationReviewRequest,
   VerificationUploadParams,
   VerificationUploadResponse,
@@ -243,6 +245,9 @@ export function createClient(options: ClientOptions) {
         signal,
       });
     },
+    /** Status totals over all packs (or one), optionally limited to an upload-time window. */
+    verificationDocumentCounts: (params: VerificationCountsParams = {}, signal?: AbortSignal) =>
+      request<VerificationPackCounts>("GET", "/verification/documents/counts", { query: { ...params }, signal }),
     getVerificationDocument: (id: string, signal?: AbortSignal) =>
       request<VerificationDocDetail>("GET", `/verification/documents/${id}`, { signal }),
     verificationFileUrl: (id: string) => url(`/verification/documents/${id}/file`),

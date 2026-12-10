@@ -260,8 +260,18 @@ export interface VerificationDocListParams {
   status?: VerificationStatus | VerificationStatus[] | "";
   pack_id?: string;
   q?: string;
+  /** ISO-8601 instant; documents uploaded at or after it. */
+  uploaded_from?: string;
+  /** ISO-8601 instant; documents uploaded before it (exclusive). */
+  uploaded_to?: string;
   limit?: number;
   offset?: number;
+}
+
+export interface VerificationCountsParams {
+  pack_id?: string;
+  uploaded_from?: string;
+  uploaded_to?: string;
 }
 
 export interface VerificationUploadParams {

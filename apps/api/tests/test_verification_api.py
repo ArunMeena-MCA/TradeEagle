@@ -189,3 +189,33 @@ async def test_delete_document_and_pack(client):
     assert all(p["id"] != pack_id for p in (await client.get(f"{API}/verification/packs", headers=h)).json())
     assert (await client.get(f"{API}/verification/documents/{other['id']}", headers=h)).status_code == 404
     assert (await client.delete(f"{API}/verification/packs/{pack_id}", headers=h)).status_code == 404
+
+
+async def test_upload_date_window_and_counts(client):
+    from datetime import UTC, datetime, timedelta
+    from urllib.parse import quote
+
+    h = await login(client, "examiner@demo-bank.test", ["examiner"])
+    files = [("files", (p.name, p.read_bytes(), "application/pdf")) for p in sorted(DOCS.glob("0[1-2]_*.pdf"))]
+    r = await client.post(f"{API}/verification/documents?wait=true", headers=h, files=files,
+                          data={"pack_name": "date window"})
+    assert r.status_code == 200, r.text
+    pack_id = r.json()["pack"]["id"]
+
+    now = datetime.now(UTC)
+    def win(a, b):
+        return f"pack_id={pack_id}&uploaded_from={quote(a.isoformat())}&uploaded_to={quote(b.isoformat())}"
+
+    today = win(now - timedelta(hours=1), now + timedelta(hours=1))
+    past = win(now - timedelta(days=3), now - timedelta(days=2))
+
+    grid = (await client.get(f"{API}/verification/documents?{today}", headers=h)).json()
+    assert grid["total"] == 2
+    assert (await client.get(f"{API}/verification/documents?{past}", headers=h)).json()["total"] == 0
+
+    c = await client.get(f"{API}/verification/documents/counts?{today}", headers=h)
+    assert c.status_code == 200, c.text
+    body = c.json()
+    assert body["documents"] == 2
+    assert body["verified"] + body["suspicious"] + body["failed"] + body["processing"] == 2
+    assert (await client.get(f"{API}/verification/documents/counts?{past}", headers=h)).json()["documents"] == 0

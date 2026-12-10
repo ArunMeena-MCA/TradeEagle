@@ -1,0 +1,196 @@
+LC_06
+
+    No planted errors - error-free presentation; every document is consistent with the credit.
+
+
+LC_06_Errors
+
+* Commercial invoice
+
+       1. Shows the applicant's IEC but not its GSTIN, which 46A requires [D01]
+       2. Goods described as 'ALUMINIUM CONTENT MIN 99.50 PCT' - conflicts with 99.70 PCT in 45A [D02]
+
+* Bill of lading
+
+       1. Consigned 'TO ORDER' (of the shipper), not to order of Deccan Union Bank Limited, Mumbai [D03]
+       2. No on-board notation: 'RECEIVED FOR SHIPMENT' only, no shipped-on-board date [D04]
+       3. States TWO (2) originals issued; the credit calls for a full set of 3/3 originals [D05]
+
+* Packing and weight list
+
+       1. Container 7 shows 27 bundles - the container rows add up to 502 bundles, total says 500 [D06]
+
+* Mill test certificate
+
+       1. Cast GC26-11-4476: Fe 0.290 and Al 99.620 PCT - below the 99.70 PCT minimum in 45A (and Fe above the 0.20 limit) [D07]
+
+* Certificate of origin
+
+       1. Gross weight 500,630 KGS (digits transposed) - conflicts with 500,360 KGS on the B/L, invoice and packing list [D08]
+
+* Insurance certificate
+
+       1. Sum insured expressed in AED, not in USD (the currency of the credit) [D09]
+       2. Covers Institute Cargo Clauses (C) instead of (A) [D10]
+
+* Beneficiary's certificate
+
+       1. Says the documents 'WILL BE SENT' to the applicant - an undertaking, not the certification that they HAVE BEEN sent which 46A requires [D11]
+
+* Bill of exchange
+
+       1. Drawn on Deccan Union Bank Limited (the issuing bank); 47A requires drafts drawn on Gulf Meridian Bank PJSC, Dubai [D12]
+       2. Amount in words reads '... SIX HUNDRED NINETY-TWO ...' - differs from the figures USD 1,324,629.00 [D13]
+       3. Tenor '90 DAYS AFTER SIGHT'; the credit (42C) is 90 days after bill of lading date [D14]
+
+
+LC_07
+
+    No planted errors - error-free presentation; every document is consistent with the credit.
+
+
+LC_07_Errors
+
+* Commercial invoice
+
+       1. Adds a line 'USANCE INTEREST 60 DAYS' of AED 14,154.00 to the invoice total; 47A says the invoice must not include interest [D01]
+       2. Terms shown as CIF MUNDRA PORT; the credit and 46A require CFR MUNDRA PORT [D02]
+
+* Bill of lading
+
+       1. Notify party 'SAME AS CONSIGNEE' - the credit requires the applicant with full address [D03]
+       2. Signed 'FOR SEAWAYS SHIPPING LLC, AS AGENTS' without naming the carrier the agent signs for (carrier not identified) [D04]
+
+* Packing list
+
+       1. No lot numbers shown - 46A requires container-wise bags, LOT NUMBERS, net and gross weights [D05]
+       2. Container 9 shown as GIFU 530191-1 - does not match GIFU 530191-8 on the B/L [D06]
+
+* Certificate of analysis
+
+       1. Issued by an independent laboratory (Gulf Polymer Testing Laboratories LLC) - the credit requires certificates issued by the MANUFACTURER [D07]
+       2. Lot AP-PP-H12-2611-05 shows melt flow index 18.4 g/10 min - conflicts with MFI 12 in 45A [D08]
+
+* Certificate of origin
+
+       1. Quantity 369.000 MT (digits transposed) - conflicts with 396.000 MT on the invoice and packing list [D09]
+       2. Does not show the LC number, which 47A requires on all documents [D10]
+
+* Beneficiary's certificate
+
+       1. Shipment details e-mailed on 07 Dec 2026 - 4 days after shipment; the credit allows 2 days [D11]
+
+* Bill of exchange
+
+       1. Tenor 'AT 60 DAYS AFTER SIGHT'; the credit (42C) is 60 days after bill of lading date [D12]
+       2. Drawn in USD 454,576.99 (the invoice total converted) - the credit is in AED and 47A requires drafts for 100 PCT of the invoice value [D13]
+
+
+LC_08
+
+    No planted errors - error-free presentation; every document is consistent with the credit.
+
+
+LC_08_Errors
+
+* Bill of lading
+
+       1. Shipped on board 05 Feb 2027 - outside the shipment period 10 Jan to 31 Jan 2027 (44D); all other documents follow that date [D01]
+       2. Marked 'FREIGHT PREPAID' - the credit requires 'FREIGHT PAYABLE AS PER CHARTER PARTY' [D04]
+       3. Consigned to order of Eastern Gateway Bank Limited, MUMBAI - the credit requires to order of Eastern Gateway Bank Limited, KOLKATA [D05]
+       4. Clause 'CARGO WET BEFORE SHIPMENT, PARTLY CAKED' - a defective-condition clause makes the B/L unclean [D06]
+
+* Commercial invoice
+
+       1. Quantity 10,284.350 MT (digits transposed) - the credit requires the invoice to be based on the B/L quantity 10,248.350 MT [D02]
+       2. Issued by ARABIAN GULF COMMODITIES TRADING LLC (a sister company), not the beneficiary - 47A excludes third-party invoices [D03]
+
+* Certificate of quality
+
+       1. Purity 99.30 PCT - below the 99.5 PCT minimum the certificate must confirm (45A) [D07]
+
+* Certificate of weight
+
+       1. Draft survey performed at the DISCHARGE port (Paradip) - the credit requires the certificate issued at the port of loading [D08]
+
+* Certificate of origin
+
+       1. Ordinary non-preferential certificate of origin from the chamber - not the India-UAE CEPA certificate the credit requires [D09]
+
+* Beneficiary's certificate
+
+       1. Confirms vessel name, B/L quantity and date only - omits the estimated time of arrival that 46A requires to be advised [D10]
+
+
+LC_09
+
+    No planted errors - error-free presentation; every document is consistent with the credit.
+
+
+LC_09_Errors
+
+* Commercial invoice
+
+       1. Does not show the contract number, which 46A requires [D01]
+       2. Adds 'INSTALLATION AND COMMISSIONING SUPERVISION' USD 18,500.00 - outside the scope of the credit (47A); the total USD 504,500.00 exceeds the credit amount [D02]
+
+* Multimodal transport document
+
+       1. Place of receipt and place of delivery left blank - the document covers only Khor Fakkan to Mundra, not the seller's works, Sharjah, to ICD Tughlakabad [D03]
+       2. Consigned to order of Indraprastha Urban Co-operative Bank Limited (the applicant's bank, 51D) instead of Deccan Union Bank Limited, New Delhi [D04]
+
+* Packing list
+
+       1. Total gross weight 27,090 KGS (digits transposed) - conflicts with 27,900 KGS on the transport document and invoice (the package rows add up to 27,900) [D05]
+
+* Certificate of origin
+
+       1. HS code 8421.29 - the credit and invoice show 8421.21 [D06]
+
+* Insurance certificate
+
+       1. Sum insured USD 470,800.00 = 110 PCT of USD 428,000 (plants only, spares left out) - below 110 PCT of the CIP value USD 486,000 = USD 534,600.00 [D07]
+       2. Cover from Khor Fakkan port to Mundra port only - 46A requires cover from the seller's works, Sharjah, to ICD Tughlakabad, New Delhi [D08]
+
+* Factory acceptance test certificate
+
+       1. Unit 2 achieved 462 m3/day - below its rated 500 m3/day; the certificate must confirm that EACH plant achieved its rated capacity [D09]
+
+* Manufacturer's warranty certificate
+
+       1. Warranty 12 months from the date of shipment - the credit requires 24 months from the date of commissioning [D10]
+
+
+LC_10
+
+    No planted errors - error-free presentation; every document is consistent with the credit.
+
+
+LC_10_Errors
+
+* Commercial invoice
+
+       1. Goods described as HMS 1 AND 2 (70:30) - conflicts with the 80:20 ratio in 45A [D01]
+       2. Unit price USD 365.00 per MT - the credit (45A) states USD 360.00 per MT [D02]
+
+* Bill of lading
+
+       1. Shows container numbers but no seal numbers - 46A requires container AND seal numbers [D03]
+       2. Port of loading SOHAR PORT, OMAN - the credit (44E) allows any port in the UAE only [D04]
+       3. Notation 'SHIPPED ON DECK AT SHIPPER'S RISK' - a transport document must not show that the goods are loaded on deck [D05]
+
+* Packing and weight list
+
+       1. Weights stated as 'ESTIMATED' with no weighbridge slip numbers - 46A requires container-wise net weights as per weighbridge slips [D06]
+
+* Pre-shipment inspection certificate
+
+       1. Container 14 listed as OGLU 222094-0 - the B/L shows OGLU 221994-0; 47A requires the container numbers to match the B/L [D07]
+
+* Radiation and explosive-free certificate
+
+       1. Issued by a different agency (Gulf Radiation Monitoring Services) - 46A requires it from the SAME agency that issued the pre-shipment inspection certificate [D08]
+
+* Certificate of origin
+
+       1. Self-certified by the exporter (no chamber certification) - the credit requires a certificate issued by a chamber of commerce in the UAE [D09]

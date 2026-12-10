@@ -37,6 +37,13 @@ import { ScoreRing } from "@/components/fx/ScoreRing";
 import { StageTrack } from "@/components/fx/StageTrack";
 import { UploadCard } from "@/components/verification/UploadCard";
 import {
+  DateRangeBar,
+  presetRange,
+  rangeLabel,
+  rangeToInstants,
+  type DateRange,
+} from "@/components/verification/DateRangeBar";
+import {
   CheckCounts,
   VerificationTag,
   isInProgress,
@@ -70,6 +77,8 @@ export default function DashboardPage() {
   const [kick, setKick] = useState(0); // forces polling right after an upload
   const [reverifying, setReverifying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [range, setRange] = useState<DateRange>(() => presetRange("today"));
+  const uploadWindow = useMemo(() => rangeToInstants(range), [range]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -85,16 +94,23 @@ export default function DashboardPage() {
       status: STATUS_FILTERS.find((s) => s.key === statusFilter)?.statuses ?? "",
       pack_id: packId || undefined,
       q: q || undefined,
+      ...uploadWindow,
       limit: PAGE_SIZE,
       offset,
     }),
-    [statusFilter, packId, q, offset],
+    [statusFilter, packId, q, uploadWindow, offset],
   );
   const list = useAsync(() => api.listVerificationDocuments(params), [params]);
-  // documents still in the pipeline (independent of the table filters) — drives the live pipeline view
+  // documents still in the pipeline (independent of the status/search filters) — drives the live pipeline view
   const flight = useAsync(
-    () => api.listVerificationDocuments({ status: ["queued", "processing"], pack_id: packId || undefined, limit: 200 }),
-    [packId],
+    () =>
+      api.listVerificationDocuments({ status: ["queued", "processing"], pack_id: packId || undefined, ...uploadWindow, limit: 200 }),
+    [packId, uploadWindow],
+  );
+  // KPI totals for the selected period (and pack)
+  const countsReq = useAsync(
+    () => api.verificationDocumentCounts({ pack_id: packId || undefined, ...uploadWindow }),
+    [packId, uploadWindow],
   );
 
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
@@ -103,19 +119,7 @@ export default function DashboardPage() {
   const packList = useMemo(() => packs.data ?? [], [packs.data]);
   const selectedPack = packList.find((p) => p.id === packId) ?? null;
 
-  const counts = useMemo<VerificationPackCounts>(() => {
-    if (selectedPack) return selectedPack.counts;
-    return packList.reduce(
-      (acc, p) => ({
-        documents: acc.documents + p.counts.documents,
-        verified: acc.verified + p.counts.verified,
-        suspicious: acc.suspicious + p.counts.suspicious,
-        processing: acc.processing + p.counts.processing,
-        failed: acc.failed + p.counts.failed,
-      }),
-      EMPTY_COUNTS,
-    );
-  }, [packList, selectedPack]);
+  const counts: VerificationPackCounts = countsReq.data ?? EMPTY_COUNTS;
 
   const pipeline = useMemo<PipelineState>(() => {
     const inFlight: PipelineState["inFlight"] = {};
@@ -140,6 +144,7 @@ export default function DashboardPage() {
   const reloadList = list.reload;
   const reloadPacks = packs.reload;
   const reloadFlight = flight.reload;
+  const reloadCounts = countsReq.reload;
   useEffect(() => {
     if (!busy && !kick) return;
     let first = true;
@@ -147,21 +152,23 @@ export default function DashboardPage() {
       void reloadList();
       void reloadPacks();
       void reloadFlight();
+      void reloadCounts();
       if (first) {
         first = false;
         setKick(0);
       }
     }, POLL_MS);
     return () => clearInterval(h);
-  }, [busy, kick, reloadList, reloadPacks, reloadFlight]);
+  }, [busy, kick, reloadList, reloadPacks, reloadFlight, reloadCounts]);
 
-  const reloadAll = () => Promise.all([list.reload(), packs.reload(), flight.reload()]);
+  const reloadAll = () => Promise.all([list.reload(), packs.reload(), flight.reload(), countsReq.reload()]);
 
   const onUploaded = (res: VerificationUploadResponse) => {
     setStatusFilter("all");
     setSearch("");
     setQ("");
     setOffset(0);
+    setRange(presetRange("today")); // new uploads are always in today's window
     setPackId(res.pack.id);
     void reloadAll();
     setKick(Date.now());
@@ -236,10 +243,16 @@ export default function DashboardPage() {
     setOffset(0);
   };
 
+  const changeRange = (r: DateRange) => {
+    setRange(r);
+    setOffset(0);
+  };
+
   const filtersActive = statusFilter !== "all" || !!packId || !!q;
   const nothingYet = !packs.loading && !list.loading && packList.length === 0 && total === 0 && !filtersActive;
   const pct = (n: number) => (counts.documents ? fmtPct(n / counts.documents, 0) : "—");
-  const anyError = list.error || packs.error || flight.error || actionError;
+  const periodLabel = rangeLabel(range);
+  const anyError = list.error || packs.error || flight.error || countsReq.error || actionError;
 
   return (
     <div className="mx-auto max-w-[1600px] px-4 pb-12 pt-2 md:px-6">
@@ -258,29 +271,6 @@ export default function DashboardPage() {
                 <BookOpen size={14} /> Rulebook
               </Button>
             </Link>
-            {packId && (
-              <Button size="sm" onClick={() => void reverify()} loading={reverifying} title="Re-run all rules on this pack">
-                <RotateCcw size={14} /> Re-run checks
-              </Button>
-            )}
-            {selectedPack && (
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() => setToDelete({ kind: "pack", pack: selectedPack })}
-                disabled={selectedPack.counts.processing > 0}
-                title={
-                  selectedPack.counts.processing > 0
-                    ? "Documents of this pack are still being processed"
-                    : "Delete this pack and all its documents"
-                }
-              >
-                <Trash2 size={14} /> Delete pack
-              </Button>
-            )}
-            <Button size="sm" onClick={() => void reloadAll()} loading={list.loading && !busy} aria-label="Refresh">
-              <RefreshCw size={14} /> Refresh
-            </Button>
           </>
         }
       />
@@ -289,12 +279,13 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="flex min-w-0 flex-col gap-4">
           <PipelineFlow state={pipeline} scopeLabel={selectedPack ? selectedPack.name : "all packs"} />
+          <DateRangeBar value={range} onChange={changeRange} />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Kpi
               icon={FileStack}
               label="Documents"
               value={counts.documents}
-              sub={selectedPack ? selectedPack.name : `${packList.length} pack${packList.length === 1 ? "" : "s"}`}
+              sub={selectedPack ? `${selectedPack.name} · ${periodLabel}` : periodLabel}
               tone="accent"
               index={0}
               active={statusFilter === "all"}
@@ -339,150 +330,180 @@ export default function DashboardPage() {
 
       {/* ---- row 2: document stream + activity */}
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-        <section className="glass min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line/10 px-4 py-3">
-            <h2 className="mr-2 font-display text-sm font-semibold text-ink">Document stream</h2>
-            <div className="flex rounded-xl border border-line/10 bg-haze/[0.03] p-0.5">
-              {STATUS_FILTERS.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter(s.key);
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {packId && (
+              <Button size="sm" onClick={() => void reverify()} loading={reverifying} title="Re-run all rules on this pack">
+                <RotateCcw size={14} /> Re-run checks
+              </Button>
+            )}
+            {selectedPack && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setToDelete({ kind: "pack", pack: selectedPack })}
+                disabled={selectedPack.counts.processing > 0}
+                title={
+                  selectedPack.counts.processing > 0
+                    ? "Documents of this pack are still being processed"
+                    : "Delete this pack and all its documents"
+                }
+              >
+                <Trash2 size={14} /> Delete pack
+              </Button>
+            )}
+            <Button size="sm" onClick={() => void reloadAll()} loading={list.loading && !busy} aria-label="Refresh">
+              <RefreshCw size={14} /> Refresh
+            </Button>
+          </div>
+          <section className="glass min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b border-line/10 px-4 py-3">
+              <h2 className="mr-2 font-display text-sm font-semibold text-ink">Document stream</h2>
+              <div className="flex rounded-xl border border-line/10 bg-haze/[0.03] p-0.5">
+                {STATUS_FILTERS.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(s.key);
+                      setOffset(0);
+                    }}
+                    className={cn(
+                      "relative rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                      statusFilter === s.key ? "text-ink" : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {statusFilter === s.key && (
+                      <motion.span
+                        layoutId="stream-filter"
+                        className="absolute inset-0 rounded-lg border border-accent/30 bg-accent/15"
+                        transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                      />
+                    )}
+                    <span className="relative">{s.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="w-48">
+                <Select
+                  value={packId}
+                  onChange={(e) => {
+                    setPackId(e.target.value);
                     setOffset(0);
                   }}
-                  className={cn(
-                    "relative rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
-                    statusFilter === s.key ? "text-ink" : "text-muted hover:text-ink",
-                  )}
+                  className="h-8 text-xs"
+                  aria-label="Pack"
                 >
-                  {statusFilter === s.key && (
-                    <motion.span
-                      layoutId="stream-filter"
-                      className="absolute inset-0 rounded-lg border border-accent/30 bg-accent/15"
-                      transition={{ type: "spring", stiffness: 400, damping: 32 }}
-                    />
-                  )}
-                  <span className="relative">{s.label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="w-48">
-              <Select
-                value={packId}
-                onChange={(e) => {
-                  setPackId(e.target.value);
-                  setOffset(0);
-                }}
-                className="h-8 text-xs"
-                aria-label="Pack"
-              >
-                <option value="">All packs</option>
-                {packList.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.counts.documents})
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="relative w-64">
-              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-              <Input
-                placeholder="Filename, document no., party…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-8 pl-8 text-xs"
-                aria-label="Search documents"
-              />
-            </div>
-            <span className="ml-auto flex items-center gap-2 font-mono text-[11px] text-muted">
-              {busy && (
-                <span className="flex items-center gap-1.5 text-accent">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="absolute inset-0 rounded-full bg-accent animate-pulse-ring" />
-                    <span className="relative h-1.5 w-1.5 rounded-full bg-accent" />
-                  </span>
-                  live
-                </span>
-              )}
-              {total} doc{total === 1 ? "" : "s"}
-            </span>
-          </div>
-
-          {anyError && (
-            <div className="p-3">
-              <ErrorBanner error={anyError} onRetry={list.error || packs.error || flight.error ? () => void reloadAll() : undefined} />
-            </div>
-          )}
-
-          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_80px] gap-4 border-b border-line/10 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-faint lg:grid">
-            <span>Document</span>
-            <span>Pipeline</span>
-            <span>Checks</span>
-            <span>Verdict</span>
-            <span className="sr-only">Actions</span>
-          </div>
-
-          <ul className="divide-y divide-line/[0.07]">
-            <AnimatePresence initial={false}>
-              {items.map((d, i) => (
-                <DocRow
-                  key={d.id}
-                  doc={d}
-                  index={i}
-                  retrying={retrying.has(d.id)}
-                  onRetry={() => void retry(d.id)}
-                  onDelete={() => setToDelete({ kind: "doc", doc: d })}
-                />
-              ))}
-            </AnimatePresence>
-          </ul>
-
-          {list.loading && !list.data && (
-            <div className="p-10 text-center">
-              <Spinner label="Loading documents…" />
-            </div>
-          )}
-          {nothingYet && (
-            <EmptyState
-              title="No documents yet"
-              description={
-                <>
-                  Drop the trade documents of one deal into the upload portal — LC application, invoices, transport documents,
-                  certificates; multi-document PDFs and ZIPs are fine — and watch them move through the pipeline above.
-                </>
-              }
-            />
-          )}
-          {!nothingYet && !list.loading && !list.error && items.length === 0 && (
-            <EmptyState
-              title="No documents match these filters"
-              description="Clear the status, pack or search to see more documents."
-              action={
-                filtersActive ? (
-                  <Button size="xs" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                ) : undefined
-              }
-            />
-          )}
-          {total > PAGE_SIZE && (
-            <div className="flex items-center justify-between border-t border-line/10 px-4 py-2.5 text-xs text-muted">
-              <span className="font-mono">
-                {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
-              </span>
-              <div className="flex gap-1">
-                <Button size="xs" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-                  Previous
-                </Button>
-                <Button size="xs" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>
-                  Next
-                </Button>
+                  <option value="">All packs</option>
+                  {packList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.counts.documents})
+                    </option>
+                  ))}
+                </Select>
               </div>
+              <div className="relative w-64">
+                <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+                <Input
+                  placeholder="Filename, document no., party…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="h-8 pl-8 text-xs"
+                  aria-label="Search documents"
+                />
+              </div>
+              <span className="ml-auto flex items-center gap-2 font-mono text-[11px] text-muted">
+                {busy && (
+                  <span className="flex items-center gap-1.5 text-accent">
+                    <span className="relative flex h-1.5 w-1.5">
+                      <span className="absolute inset-0 rounded-full bg-accent animate-pulse-ring" />
+                      <span className="relative h-1.5 w-1.5 rounded-full bg-accent" />
+                    </span>
+                    live
+                  </span>
+                )}
+                {total} doc{total === 1 ? "" : "s"} · {periodLabel.toLowerCase()}
+              </span>
             </div>
-          )}
-        </section>
+
+            {anyError && (
+              <div className="p-3">
+                <ErrorBanner
+                  error={anyError}
+                  onRetry={list.error || packs.error || flight.error || countsReq.error ? () => void reloadAll() : undefined}
+                />
+              </div>
+            )}
+
+            <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_150px_120px_80px] gap-4 border-b border-line/10 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-faint lg:grid">
+              <span>Document</span>
+              <span>Pipeline</span>
+              <span>Checks</span>
+              <span>Verdict</span>
+              <span className="sr-only">Actions</span>
+            </div>
+
+            <ul className="divide-y divide-line/[0.07]">
+              <AnimatePresence initial={false}>
+                {items.map((d, i) => (
+                  <DocRow
+                    key={d.id}
+                    doc={d}
+                    index={i}
+                    retrying={retrying.has(d.id)}
+                    onRetry={() => void retry(d.id)}
+                    onDelete={() => setToDelete({ kind: "doc", doc: d })}
+                  />
+                ))}
+              </AnimatePresence>
+            </ul>
+
+            {list.loading && !list.data && (
+              <div className="p-10 text-center">
+                <Spinner label="Loading documents…" />
+              </div>
+            )}
+            {nothingYet && (
+              <EmptyState
+                title="No documents yet"
+                description={
+                  <>
+                    Drop the trade documents of one deal into the upload portal — LC application, invoices, transport documents,
+                    certificates; multi-document PDFs and ZIPs are fine — and watch them move through the pipeline above.
+                  </>
+                }
+              />
+            )}
+            {!nothingYet && !list.loading && !list.error && items.length === 0 && (
+              <EmptyState
+                title="No documents match these filters"
+                description={`Nothing uploaded in this period (${periodLabel}) matches. Pick a wider date range above, or clear the status, pack or search.`}
+                action={
+                  filtersActive ? (
+                    <Button size="xs" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+            {total > PAGE_SIZE && (
+              <div className="flex items-center justify-between border-t border-line/10 px-4 py-2.5 text-xs text-muted">
+                <span className="font-mono">
+                  {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
+                </span>
+                <div className="flex gap-1">
+                  <Button size="xs" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+                    Previous
+                  </Button>
+                  <Button size="xs" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
 
         <div className="flex min-w-0 flex-col gap-4">
           <LiveActivity events={events} className="h-[420px]" />

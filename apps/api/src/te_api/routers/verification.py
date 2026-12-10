@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
@@ -185,12 +186,45 @@ async def upload_documents(files: list[UploadFile] = File(...), pack_id: uuid.UU
     return {"pack": (await _packs(session, [pack]))[0], "documents": out, "rejected": rejected}
 
 
+def _utc(v: datetime) -> datetime:
+    return v.replace(tzinfo=UTC) if v.tzinfo is None else v.astimezone(UTC)
+
+
+def _in_window(stmt: Any, uploaded_from: datetime | None, uploaded_to: datetime | None) -> Any:
+    """Upload-time window: ``uploaded_from`` inclusive, ``uploaded_to`` exclusive."""
+    if uploaded_from is not None:
+        stmt = stmt.where(VerifiedDocument.created_at >= _utc(uploaded_from))
+    if uploaded_to is not None:
+        stmt = stmt.where(VerifiedDocument.created_at < _utc(uploaded_to))
+    return stmt
+
+
+@router.get("/documents/counts")
+async def document_counts(pack_id: uuid.UUID | None = None, uploaded_from: datetime | None = None,
+                          uploaded_to: datetime | None = None, p: Principal = Depends(perm("documents:read")),
+                          session: AsyncSession = Depends(get_session)) -> dict[str, int]:
+    """Status totals (same shape as a pack's ``counts``) over all packs or one, optionally in an upload window."""
+    out = {"documents": 0, "verified": 0, "suspicious": 0, "processing": 0, "failed": 0}
+    stmt = select(VerifiedDocument.status, func.count()).group_by(VerifiedDocument.status)
+    if pack_id:
+        stmt = stmt.where(VerifiedDocument.pack_id == pack_id)
+    stmt = _in_window(stmt, uploaded_from, uploaded_to)
+    for status, n in (await session.execute(stmt)).all():
+        out["documents"] += n
+        key = "processing" if status in vs.ACTIVE else status
+        if key in out:
+            out[key] += n
+    return out
+
+
 @router.get("/documents")
 async def list_documents(status: str | None = None, pack_id: uuid.UUID | None = None, q: str | None = None,
+                         uploaded_from: datetime | None = None, uploaded_to: datetime | None = None,
                          limit: int = 100, offset: int = 0, p: Principal = Depends(perm("documents:read")),
                          session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     stmt = select(VerifiedDocument, VerificationPack.name).join(
         VerificationPack, VerificationPack.id == VerifiedDocument.pack_id)
+    stmt = _in_window(stmt, uploaded_from, uploaded_to)
     if status:
         stmt = stmt.where(VerifiedDocument.status.in_(status.split(",")))
     if pack_id:
